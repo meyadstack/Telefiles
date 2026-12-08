@@ -314,14 +314,6 @@ class TdLibManager private constructor(private val appContext: Context) {
         sendSuspend(TdApi.CheckAuthenticationPassword(password))
     }
 
-    suspend fun confirmQrLink(link: String) {
-        val trimmed = link.trim()
-        if (!trimmed.startsWith("tg://login?token=")) {
-            throw TdLibException("Invalid Telegram login QR code.")
-        }
-        sendSuspend(TdApi.ConfirmQrCodeAuthentication(trimmed))
-    }
-
     suspend fun logout() {
         prefs.edit().remove(KEY_CHANNEL_ID).remove(KEY_INDEX_MSG_ID).apply()
         localThumbCache.clear()

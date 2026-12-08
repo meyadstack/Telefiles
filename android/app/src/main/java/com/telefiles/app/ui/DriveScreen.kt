@@ -43,7 +43,6 @@ import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Upload
@@ -654,9 +653,9 @@ private fun FolderBentoCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (folder.isHidden) Icons.Rounded.Lock else Icons.Rounded.Folder,
+                            imageVector = Icons.Rounded.Folder,
                             contentDescription = null,
-                            tint = if (folder.isHidden) c.accent else c.textPrimary,
+                            tint = c.textPrimary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -706,7 +705,6 @@ private fun FolderBentoCard(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = buildString {
-                    if (folder.isHidden) append("Hidden · ")
                     append(formatCount(folder.fileCount, "file"))
                     if (folder.totalBytes > 0) append(" · ${formatBytes(folder.totalBytes)}")
                 },

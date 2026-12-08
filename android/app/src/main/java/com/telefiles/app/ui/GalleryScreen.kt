@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Upload
@@ -546,19 +545,6 @@ private fun FolderAlbumCard(
                             .align(Alignment.TopStart)
                             .padding(8.dp),
                     )
-                } else if (album.isHidden) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Slate900.copy(alpha = 0.78f),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp)
-                            .size(26.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Lock, contentDescription = "Hidden album", tint = Color.White, modifier = Modifier.size(13.dp))
-                        }
-                    }
                 }
 
                 Surface(
@@ -592,10 +578,7 @@ private fun FolderAlbumCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = buildString {
-                        if (album.isHidden) append("Hidden · ")
-                        append(formatBytes(album.totalBytes))
-                    },
+                    text = formatBytes(album.totalBytes),
                     style = TextStyle(
                         fontSize = 12.sp,
                         color = c.textMuted,

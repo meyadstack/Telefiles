@@ -13,8 +13,8 @@ android {
         applicationId = "com.telefiles.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.4.0"
+        versionCode = 8
+        versionName = "2.4.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -75,14 +75,6 @@ dependencies {
 
     // Direct native Telegram MTProto (TDLib) — zero custom backend server required
     implementation("com.github.tdlibx:td:1.8.56")
-
-    // CameraX + ZXing for built-in PC <-> Mobile QR code scanning
-    val cameraVersion = "1.4.1"
-    implementation("androidx.camera:camera-core:$cameraVersion")
-    implementation("androidx.camera:camera-camera2:$cameraVersion")
-    implementation("androidx.camera:camera-lifecycle:$cameraVersion")
-    implementation("androidx.camera:camera-view:$cameraVersion")
-    implementation("com.google.zxing:core:3.5.3")
 
     // Background Auto-Upload & Folder Tree upload
     implementation("androidx.work:work-runtime-ktx:2.10.0")

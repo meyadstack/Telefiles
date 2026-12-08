@@ -105,6 +105,7 @@ data class TelefilesUiState(
     val biometricAppLockEnabled: Boolean = false,
     val appLocked: Boolean = false,
     val hiddenUnlocked: Boolean = false,
+    val viewingHiddenFolder: Boolean = false,
     val hiddenFolderCount: Int = 0,
     val hiddenFolders: List<FolderItem> = emptyList(),
 
@@ -205,23 +206,38 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             current.currentFolderId
         }
 
+        // Hidden means HIDDEN:
+        // - In normal Files, Gallery, Search, Category Filters, and Stats, hidden folders & files NEVER appear
+        //   (even if hiddenUnlocked == true).
+        // - Only when the user opens a hidden folder from Settings -> Hidden folders (inHiddenContext == true)
+        //   do we show that hidden folder's files, photos, and nested subfolders.
+        val inHiddenContext = hiddenUnlocked && folderId != null && folderId in hiddenSubtreeIds
+
         val q = current.searchQuery.trim().lowercase()
         val category = current.fileCategoryFilter
 
-        val accessibleFolders = if (hiddenUnlocked) {
-            manifest.folders
+        val nonHiddenFolders = manifest.folders.filterNot { it.id in hiddenSubtreeIds }
+        val nonHiddenFiles = manifest.files.filterNot { it.folderId != null && it.folderId in hiddenSubtreeIds }
+
+        val activeSubtreeIds = if (inHiddenContext) {
+            tdlib.getDescendantFolderIds(folderId!!, manifest.folders)
         } else {
-            manifest.folders.filterNot { it.id in hiddenSubtreeIds }
+            emptySet()
         }
-        val accessibleFiles = if (hiddenUnlocked) {
-            manifest.files
+        val activeFolders = if (inHiddenContext) {
+            manifest.folders.filter { it.id in activeSubtreeIds }
         } else {
-            manifest.files.filterNot { it.folderId != null && it.folderId in hiddenSubtreeIds }
+            nonHiddenFolders
+        }
+        val activeFiles = if (inHiddenContext) {
+            manifest.files.filter { it.folderId != null && it.folderId in activeSubtreeIds }
+        } else {
+            nonHiddenFiles
         }
 
         val folderNameById = manifest.folders.associate { it.id to it.name }
 
-        val allFolders = accessibleFolders
+        val allFolders = (if (inHiddenContext) manifest.folders else nonHiddenFolders)
             .sortedBy { it.name.lowercase() }
             .map { tdlib.enrichFolder(it, manifest) }
 
@@ -231,12 +247,12 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             .map { tdlib.enrichFolder(it, manifest) }
 
         // Scope files for category counting & category filtering:
-        // At root -> all accessible files; inside a folder -> files in this folder + its accessible subfolders
+        // At root -> all non-hidden files; inside a folder -> files in this folder + its subfolders
         val scopedFilesForCategories = if (folderId == null) {
-            accessibleFiles
+            activeFiles
         } else {
-            val subIds = tdlib.getDescendantFolderIds(folderId, accessibleFolders)
-            accessibleFiles.filter { it.folderId != null && it.folderId in subIds }
+            val subIds = tdlib.getDescendantFolderIds(folderId, activeFolders)
+            activeFiles.filter { it.folderId != null && it.folderId in subIds }
         }
         val categoryCounts = buildMap {
             put(FileCategoryFilter.ALL, scopedFilesForCategories.size)
@@ -249,20 +265,18 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
         val visibleFolders = when {
             category != FileCategoryFilter.ALL -> emptyList()
-            q.isNotEmpty() -> accessibleFolders.filter { it.name.lowercase().contains(q) }
-            else -> accessibleFolders.filter { it.parentId == folderId }
-        }.sortedWith(
-            compareByDescending<StoredFolderRecord> { it.isHidden }
-                .thenBy { it.name.lowercase() },
-        ).map { tdlib.enrichFolder(it, manifest) }
+            q.isNotEmpty() -> activeFolders.filter { it.id != folderId && it.name.lowercase().contains(q) }
+            else -> activeFolders.filter { it.parentId == folderId }
+        }.sortedBy { it.name.lowercase() }
+            .map { tdlib.enrichFolder(it, manifest) }
 
         val showFolderHint = q.isNotEmpty() || category != FileCategoryFilter.ALL
         val visibleFiles = when {
             category != FileCategoryFilter.ALL -> scopedFilesForCategories.filter { rec ->
                 rec.mediaKind == category.key && (q.isEmpty() || rec.name.lowercase().contains(q))
             }
-            q.isNotEmpty() -> accessibleFiles.filter { it.name.lowercase().contains(q) }
-            else -> accessibleFiles.filter { it.folderId == folderId }
+            q.isNotEmpty() -> activeFiles.filter { it.name.lowercase().contains(q) }
+            else -> activeFiles.filter { it.folderId == folderId }
         }.map { rec ->
             val hint = if (showFolderHint) rec.folderId?.let { folderNameById[it] } ?: "My Drive" else null
             toFileItem(rec, folderNameHint = hint)
@@ -271,16 +285,13 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                 .thenByDescending { it.name.lowercase() },
         )
 
-        val gallerySubfolders = accessibleFolders
+        val gallerySubfolders = activeFolders
             .filter { it.parentId == folderId }
-            .sortedWith(
-                compareByDescending<StoredFolderRecord> { it.isHidden }
-                    .thenBy { it.name.lowercase() },
-            )
+            .sortedBy { it.name.lowercase() }
             .map { folder ->
                 val enriched = tdlib.enrichFolder(folder, manifest)
-                val subIds = tdlib.getDescendantFolderIds(folder.id, accessibleFolders)
-                val previews = accessibleFiles
+                val subIds = tdlib.getDescendantFolderIds(folder.id, activeFolders)
+                val previews = activeFiles
                     .filter { it.folderId != null && it.folderId in subIds && (it.mediaKind == "image" || it.mediaKind == "video") }
                     .map { toFileItem(it) }
                     .sortedWith(
@@ -301,7 +312,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
 
-        val galleryMedia = accessibleFiles
+        val galleryMedia = activeFiles
             .filter { it.folderId == folderId && (it.mediaKind == "image" || it.mediaKind == "video") }
             .map { toFileItem(it) }
             .sortedWith(
@@ -309,13 +320,22 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                     .thenByDescending { it.name.lowercase() },
             )
 
+        // Stats always reflect visible (non-hidden) storage so hidden files are never exposed
         val stats = StorageStats(
-            totalFiles = accessibleFiles.size,
-            totalFolders = accessibleFolders.size,
-            totalBytes = accessibleFiles.sumOf { it.size },
-            imageCount = accessibleFiles.count { it.mediaKind == "image" },
-            videoCount = accessibleFiles.count { it.mediaKind == "video" },
+            totalFiles = nonHiddenFiles.size,
+            totalFolders = nonHiddenFolders.size,
+            totalBytes = nonHiddenFiles.sumOf { it.size },
+            imageCount = nonHiddenFiles.count { it.mediaKind == "image" },
+            videoCount = nonHiddenFiles.count { it.mediaKind == "video" },
         )
+
+        val rawBreadcrumbs = tdlib.buildBreadcrumbs(folderId, manifest.folders)
+        val breadcrumbs = if (inHiddenContext) {
+            listOf(BreadcrumbItem(null, "Hidden folders")) +
+                rawBreadcrumbs.filter { it.id != null && it.id in hiddenSubtreeIds }
+        } else {
+            rawBreadcrumbs
+        }
 
         // Drop any stale IDs from selection if items were deleted or hidden
         val validFolderIds = (visibleFolders.map { it.id } + gallerySubfolders.map { it.id }).toSet()
@@ -325,8 +345,9 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 user = user,
                 currentFolderId = folderId,
+                viewingHiddenFolder = inHiddenContext,
                 stats = stats,
-                breadcrumbs = tdlib.buildBreadcrumbs(folderId, manifest.folders),
+                breadcrumbs = breadcrumbs,
                 allFolders = allFolders,
                 folders = visibleFolders,
                 files = visibleFiles,
@@ -424,17 +445,6 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun handleScannedQrAuthorize(scannedText: String) {
-        viewModelScope.launch {
-            try {
-                tdlib.confirmQrLink(scannedText)
-                emitMessage("Device authorized via Telegram QR!")
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Could not authorize Telegram QR code")
-            }
-        }
-    }
-
     fun logout() {
         viewModelScope.launch {
             unregisterForegroundObserver()
@@ -511,7 +521,10 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 tdlib.setFoldersHidden(setOf(folder.id), hidden)
-                emitMessage(if (hidden) "\"${folder.name}\" moved to hidden folders" else "\"${folder.name}\" is now visible")
+                emitMessage(
+                    if (hidden) "\"${folder.name}\" hidden · open in Settings → Hidden folders"
+                    else "\"${folder.name}\" is now visible in Files",
+                )
             } catch (e: Exception) {
                 emitMessage(e.message ?: "Could not update folder visibility")
             }
@@ -588,7 +601,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                 tdlib.setFoldersHidden(folderIds, hidden)
                 clearSelection()
                 emitMessage(
-                    if (hidden) "Hidden ${if (folderIds.size == 1) "1 folder" else "${folderIds.size} folders"}"
+                    if (hidden) "Hidden ${if (folderIds.size == 1) "1 folder" else "${folderIds.size} folders"} · open in Settings"
                     else "Unhidden ${if (folderIds.size == 1) "1 folder" else "${folderIds.size} folders"}",
                 )
             } catch (e: Exception) {
@@ -747,9 +760,11 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- Navigation & Sync ---
     fun selectTab(tab: MainTab) {
-        _state.update {
-            it.copy(
+        _state.update { s ->
+            val clearHiddenFolder = s.viewingHiddenFolder && (tab == MainTab.SETTINGS || tab == s.activeTab)
+            s.copy(
                 activeTab = tab,
+                currentFolderId = if (clearHiddenFolder) null else s.currentFolderId,
                 searchQuery = "",
                 selectedFolderIds = emptySet(),
                 selectedFileIds = emptySet(),
@@ -759,10 +774,16 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun navigateToFolder(folderId: String?, switchToTab: MainTab? = null) {
+        val current = _state.value
+        val returningToHiddenVault = folderId == null && current.viewingHiddenFolder && switchToTab == null
         _state.update {
             it.copy(
                 currentFolderId = folderId,
-                activeTab = switchToTab ?: it.activeTab,
+                activeTab = when {
+                    switchToTab != null -> switchToTab
+                    returningToHiddenVault -> MainTab.SETTINGS
+                    else -> it.activeTab
+                },
                 searchQuery = "",
                 fileCategoryFilter = FileCategoryFilter.ALL,
                 selectedFolderIds = emptySet(),
@@ -789,7 +810,11 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         if (current.currentFolderId != null) {
             val crumbs = current.breadcrumbs
             val parentId = if (crumbs.size >= 2) crumbs[crumbs.lastIndex - 1].id else null
-            navigateToFolder(parentId)
+            if (current.viewingHiddenFolder && parentId == null) {
+                navigateToFolder(null, switchToTab = MainTab.SETTINGS)
+            } else {
+                navigateToFolder(parentId)
+            }
             return true
         }
         if (current.activeTab != MainTab.FILES) {

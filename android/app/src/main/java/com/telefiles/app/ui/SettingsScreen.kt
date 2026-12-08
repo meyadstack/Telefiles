@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Storage
@@ -97,7 +96,6 @@ fun SettingsScreen(
     onSyncPhotosNow: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
-    onScanQrLink: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val c = LocalTelefilesColors.current
@@ -255,9 +253,15 @@ fun SettingsScreen(
                 HorizontalDivider(color = c.border, thickness = 1.dp)
                 Spacer(Modifier.height(14.dp))
 
-                // Hidden Folders Vault section
+                // Hidden Folders Vault section (row itself is directly clickable too)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            if (state.hiddenUnlocked) onLockHiddenFolders() else onUnlockHiddenFolders()
+                        }
+                        .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -284,9 +288,9 @@ fun SettingsScreen(
                             Text("Hidden folders", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
                             Text(
                                 text = when {
-                                    state.hiddenFolderCount == 0 -> "Hide any folder from its menu or long-press"
-                                    state.hiddenUnlocked -> "${formatCount(state.hiddenFolderCount, "folder")} unlocked"
-                                    else -> "${formatCount(state.hiddenFolderCount, "folder")} locked"
+                                    !state.hiddenUnlocked -> "Protected by biometrics · hidden from Files & Gallery"
+                                    state.hiddenFolderCount == 0 -> "No hidden folders yet"
+                                    else -> "${formatCount(state.hiddenFolderCount, "folder")} hidden"
                                 },
                                 style = TextStyle(
                                     fontSize = 12.sp,
@@ -301,32 +305,48 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 if (state.hiddenUnlocked) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        state.hiddenFolders.forEach { folder ->
+                        if (state.hiddenFolders.isEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = c.surfaceMuted,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                Text(
+                                    text = "Hide any folder from its ••• menu or by long-pressing it in Files.",
+                                    fontSize = 12.sp,
+                                    color = c.textMuted,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            }
+                        } else {
+                            state.hiddenFolders.forEach { folder ->
+                                Surface(
+                                    onClick = { onOpenHiddenFolder(folder.id) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = c.surfaceMuted,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(folder.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            text = "${formatCount(folder.fileCount, "file")} · ${formatBytes(folder.totalBytes)}",
-                                            style = TextStyle(fontSize = 12.sp, color = c.textMuted, fontFeatureSettings = "tnum"),
-                                        )
-                                    }
-                                    TextButton(onClick = { onOpenHiddenFolder(folder.id) }) {
-                                        Text("Open", fontSize = 12.sp, color = c.textPrimary, fontWeight = FontWeight.Medium)
-                                    }
-                                    TextButton(onClick = { onUnhideFolder(folder) }) {
-                                        Text("Unhide", fontSize = 12.sp, color = c.accent, fontWeight = FontWeight.Medium)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(folder.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(
+                                                text = "${formatCount(folder.fileCount, "file")} · ${formatBytes(folder.totalBytes)}",
+                                                style = TextStyle(fontSize = 12.sp, color = c.textMuted, fontFeatureSettings = "tnum"),
+                                            )
+                                        }
+                                        TextButton(onClick = { onOpenHiddenFolder(folder.id) }) {
+                                            Text("Open", fontSize = 12.sp, color = c.textPrimary, fontWeight = FontWeight.Medium)
+                                        }
+                                        TextButton(onClick = { onUnhideFolder(folder) }) {
+                                            Text("Unhide", fontSize = 12.sp, color = c.accent, fontWeight = FontWeight.Medium)
+                                        }
                                     }
                                 }
                             }
@@ -356,13 +376,10 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (state.hiddenFolderCount > 0) "Unlock hidden folders (${state.hiddenFolderCount})" else "Unlock hidden folders",
-                                style = TextStyle(
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = c.textPrimary,
-                                    fontFeatureSettings = "tnum",
-                                ),
+                                text = "Open hidden folders",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = c.textPrimary,
                             )
                         }
                     }
@@ -741,32 +758,7 @@ fun SettingsScreen(
             }
         }
 
-        // 6. Link Telegram Device via QR
-        item(key = "qr_link_card") {
-            SettingsPanelCard {
-                Text("Link Telegram device", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
-                Spacer(Modifier.height(2.dp))
-                Text("Scan a Telegram QR login code to authorize another device", fontSize = 13.sp, color = c.textMuted)
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    onClick = onScanQrLink,
-                    shape = RoundedCornerShape(999.dp),
-                    color = c.surfacePill,
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Open QR scanner", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
-                    }
-                }
-            }
-        }
-
-        // 7. Sign Out
+        // 6. Sign Out
         item(key = "logout_card") {
             Surface(
                 onClick = { showLogoutConfirm = true },

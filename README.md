@@ -4,10 +4,10 @@
 
 All files are stored uncompressed inside your private `Telefiles Cloud` Telegram channel, with nested folders and metadata synced via a pinned `telefiles-index.json` manifest.
 
-## Features (v2.4.0)
+## Features (v2.4.1)
 
 - **Multi-Select for Photos, Files & Folders**: Long-press any folder, album, photo, or file to enter selection mode, select all, and batch **Move**, **Hide / Unhide**, **Download**, **Share** (multi-item Android share sheet), or **Delete** (with optional local device removal).
-- **Biometric App Lock & Hidden Folders Vault**: Lock the entire app with fingerprint, face unlock, or device PIN via AndroidX `BiometricPrompt`, and hide private folders (plus nested subfolders & photos) from Files, Gallery, Search, and Category Filters until unlocked. Auto-relocks when you leave the app.
+- **Biometric App Lock & True Hidden Folders Vault**: Lock the entire app with fingerprint, face unlock, or device PIN via AndroidX `BiometricPrompt`, and hide private folders completely from **Files**, **Gallery**, **Search**, **Category Filters**, and storage counts — accessible strictly inside **Settings → Hidden folders** after biometric unlock, auto-relocking when you leave the app.
 - **File Category Filter Pills**: Filter your Files tab instantly by **All**, **Photos**, **Videos**, **Documents**, **Audio**, **Archives**, and **Other** with live tabular counts and folder breadcrumbs.
 - **New Adaptive Telefiles App Icon & Crisp Theme Typography**: Redesigned obsidian-and-cobalt folder vault launcher icon (with Material You monochrome support) and theme-safe typography across Light, Dark, and System modes.
 
@@ -26,7 +26,7 @@ All files are stored uncompressed inside your private `Telefiles Cloud` Telegram
 
 ## Download & Install
 
-Grab the latest **`Telefiles-v2.4.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
+Grab the latest **`Telefiles-v2.4.1.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
 
 ## Build from Source
 

@@ -63,8 +63,6 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
@@ -122,7 +120,6 @@ import com.telefiles.app.ui.MainTab
 import com.telefiles.app.ui.MoveItemDialog
 import com.telefiles.app.ui.NameInputDialog
 import com.telefiles.app.ui.PreviewDialog
-import com.telefiles.app.ui.QrScannerDialog
 import com.telefiles.app.ui.SettingsScreen
 import com.telefiles.app.ui.TelefilesMotion
 import com.telefiles.app.ui.TelefilesViewModel
@@ -191,7 +188,6 @@ fun TelefilesApp(
     var activeDialog by remember { mutableStateOf<ActiveDialog?>(null) }
     var showUploadSheet by remember { mutableStateOf(false) }
     var previewPair by remember { mutableStateOf<Pair<FileItem, List<FileItem>>?>(null) }
-    var showQrScanner by remember { mutableStateOf(false) }
     var pendingAutoUploadConfig by remember { mutableStateOf<Triple<Boolean, String?, String>?>(null) }
     var pendingDeviceScan by remember { mutableStateOf(false) }
     var askedNotifications by remember { mutableStateOf(false) }
@@ -282,12 +278,6 @@ fun TelefilesApp(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { _ -> }
 
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) showQrScanner = true
-    }
-
     val photoPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -320,15 +310,6 @@ fun TelefilesApp(
             suppressNextBackgroundLock = true
             pendingDeviceScan = true
             photoPermissionLauncher.launch(permission)
-        }
-    }
-
-    fun launchQrScanner() {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            showQrScanner = true
-        } else {
-            suppressNextBackgroundLock = true
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -618,11 +599,15 @@ fun TelefilesApp(
                                         )
                                     }
                                     Text(
-                                        text = "${formatBytes(state.stats.totalBytes)} · ${formatCount(state.stats.totalFiles, "file")}",
+                                        text = if (state.viewingHiddenFolder) {
+                                            "Hidden folder"
+                                        } else {
+                                            "${formatBytes(state.stats.totalBytes)} · ${formatCount(state.stats.totalFiles, "file")}"
+                                        },
                                         style = TextStyle(
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Normal,
-                                            color = c.textMuted,
+                                            color = if (state.viewingHiddenFolder) c.accent else c.textMuted,
                                             fontFeatureSettings = "tnum",
                                         ),
                                         maxLines = 1,
@@ -633,24 +618,6 @@ fun TelefilesApp(
 
                             Spacer(Modifier.width(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (state.hiddenFolderCount > 0) {
-                                    CircularHeaderButton(
-                                        icon = if (state.hiddenUnlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-                                        contentDescription = if (state.hiddenUnlocked) "Lock hidden folders" else "Unlock hidden folders",
-                                        iconTint = if (state.hiddenUnlocked) c.accent else c.textPrimary,
-                                        onClick = {
-                                            if (state.hiddenUnlocked) {
-                                                vm.lockHiddenFolders()
-                                            } else {
-                                                promptBiometric(
-                                                    title = "Unlock hidden folders",
-                                                    subtitle = "Verify to view ${formatCount(state.hiddenFolderCount, "hidden folder")}",
-                                                    onSuccess = vm::unlockHiddenFolders,
-                                                )
-                                            }
-                                        },
-                                    )
-                                }
                                 CircularHeaderButton(
                                     icon = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                                     contentDescription = if (isDark) "Switch to Light mode" else "Switch to Dark mode",
@@ -761,7 +728,6 @@ fun TelefilesApp(
                                     ensureNotificationPermission()
                                     vm.downloadAndInstallUpdate()
                                 },
-                                onScanQrLink = ::launchQrScanner,
                                 onLogout = vm::logout,
                             )
                         }
@@ -886,18 +852,6 @@ fun TelefilesApp(
             },
             onUploadFolder = { launchFolderPicker() },
             onCreateFolder = { activeDialog = ActiveDialog.CreateFolder },
-        )
-    }
-
-    if (showQrScanner) {
-        QrScannerDialog(
-            title = "Scan Telegram QR",
-            subtitle = "Point your camera at a Telegram QR login code to authorize it",
-            onScanned = { scanned ->
-                showQrScanner = false
-                vm.handleScannedQrAuthorize(scanned)
-            },
-            onDismiss = { showQrScanner = false },
         )
     }
 
