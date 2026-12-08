@@ -36,6 +36,10 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -743,21 +747,55 @@ class TdLibManager private constructor(private val appContext: Context) {
     }
 
     // --- Direct Telegram Upload ---
-    data class UriMeta(val name: String, val size: Long, val mimeType: String)
+    data class UriMeta(val name: String, val size: Long, val mimeType: String, val dateTakenMs: Long? = null)
 
     fun queryUriMeta(uri: Uri): UriMeta {
         var name = "file_${System.currentTimeMillis()}"
         var size = -1L
+        var dateTakenMs: Long? = null
         appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val nIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 val sIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if (nIdx >= 0) cursor.getString(nIdx)?.takeIf { it.isNotBlank() }?.let { name = it }
                 if (sIdx >= 0 && !cursor.isNull(sIdx)) size = cursor.getLong(sIdx)
+
+                val dtIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                if (dtIdx >= 0 && !cursor.isNull(dtIdx)) {
+                    val v = cursor.getLong(dtIdx)
+                    if (v > 0L) dateTakenMs = v
+                }
+                if (dateTakenMs == null) {
+                    val dmIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                    if (dmIdx >= 0 && !cursor.isNull(dmIdx)) {
+                        val sec = cursor.getLong(dmIdx)
+                        if (sec > 0L) dateTakenMs = sec * 1000L
+                    }
+                }
             }
         }
         val mime = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
-        return UriMeta(name, size, mime)
+        return UriMeta(name, size, mime, dateTakenMs)
+    }
+
+    private fun readExifCaptureEpochMs(file: File): Long? {
+        return runCatching {
+            val exif = ExifInterface(file.absolutePath)
+            val raw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+                ?: return null
+            val fmt = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
+            val ldt = LocalDateTime.parse(raw.trim(), fmt)
+            val offsetRaw = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_OFFSET_TIME)
+            val zone = if (!offsetRaw.isNullOrBlank()) {
+                runCatching { ZoneOffset.of(offsetRaw.trim()) }.getOrDefault(ZoneId.systemDefault())
+            } else {
+                ZoneId.systemDefault()
+            }
+            ldt.atZone(zone).toInstant().toEpochMilli()
+        }.getOrNull()
     }
 
     suspend fun uploadUri(
@@ -824,6 +862,11 @@ class TdLibManager private constructor(private val appContext: Context) {
             }
 
             val now = Instant.now().toString()
+            val capturedMs = (if (mediaKind == "image") readExifCaptureEpochMs(tempFile) else null)
+                ?: meta.dateTakenMs
+                ?: parseFilenameTimestampMs(meta.name)
+            val takenAtIso = capturedMs?.let { Instant.ofEpochMilli(it).toString() }
+
             val fileId = UUID.randomUUID().toString()
             val record = StoredFileRecord(
                 id = fileId,
@@ -837,6 +880,7 @@ class TdLibManager private constructor(private val appContext: Context) {
                 telegramMessageId = serverMsgId,
                 createdAt = now,
                 updatedAt = now,
+                takenAt = takenAtIso,
             )
             recordDeviceUri(fileId, uri)
 

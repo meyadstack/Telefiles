@@ -1,13 +1,17 @@
 package com.telefiles.app.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,7 +21,9 @@ import com.telefiles.app.data.AutoUploadScheduler
 import com.telefiles.app.data.AutoUploadSettings
 import com.telefiles.app.data.BreadcrumbItem
 import com.telefiles.app.data.CloudIndexManifest
+import com.telefiles.app.data.DeviceBackupScanner
 import com.telefiles.app.data.DeviceDeleteOutcome
+import com.telefiles.app.data.DeviceFolderBackupStatus
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.data.GalleryFolderSummary
@@ -26,9 +32,11 @@ import com.telefiles.app.data.StoredFileRecord
 import com.telefiles.app.data.TdAuthState
 import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.TelegramApiCreds
+import com.telefiles.app.data.TelegramLimits
 import com.telefiles.app.data.TransferNotificationHelper
 import com.telefiles.app.data.UpdateReleaseInfo
 import com.telefiles.app.data.UserProfile
+import com.telefiles.app.data.resolveEffectiveTimestampMs
 import com.telefiles.app.ui.theme.ThemeMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -78,6 +86,11 @@ data class TelefilesUiState(
     val autoUpload: AutoUploadSettings = AutoUploadSettings(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
 
+    // Device Picture Backup Scanner state
+    val deviceFolders: List<DeviceFolderBackupStatus> = emptyList(),
+    val scanningDeviceFolders: Boolean = false,
+    val hasScannedDeviceFolders: Boolean = false,
+
     // In-app updater state
     val checkingUpdate: Boolean = false,
     val updateInfo: UpdateReleaseInfo? = null,
@@ -125,9 +138,14 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             combine(tdlib.userProfile, tdlib.manifest) { user, manifest -> user to manifest }
                 .collect { (user, manifest) ->
                     applyManifestAndUser(user, manifest)
-                    if (user != null && autoUploadPrefs.getSettings().enabled) {
-                        AutoUploadScheduler.scheduleMediaObserver(getApplication())
-                        registerForegroundObserver()
+                    if (user != null) {
+                        if (autoUploadPrefs.hasActiveBackup()) {
+                            AutoUploadScheduler.scheduleMediaObserver(getApplication())
+                            registerForegroundObserver()
+                        }
+                        if (hasPhotoReadPermission()) {
+                            scanDeviceFolders(silent = true)
+                        }
                     }
                 }
         }
@@ -159,7 +177,11 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         val visibleFiles = (
             if (q.isNotEmpty()) manifest.files.filter { it.name.lowercase().contains(q) }
             else manifest.files.filter { it.folderId == folderId }
-        ).sortedByDescending { it.createdAt }.map { toFileItem(it) }
+        ).map { toFileItem(it) }
+            .sortedWith(
+                compareByDescending<FileItem> { it.effectiveTimestampMs }
+                    .thenByDescending { it.name.lowercase() },
+            )
 
         val gallerySubfolders = manifest.folders
             .filter { it.parentId == folderId }
@@ -169,9 +191,12 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                 val subIds = tdlib.getDescendantFolderIds(folder.id, manifest.folders)
                 val previews = manifest.files
                     .filter { it.folderId != null && it.folderId in subIds && (it.mediaKind == "image" || it.mediaKind == "video") }
-                    .sortedByDescending { it.createdAt }
-                    .take(4)
                     .map { toFileItem(it) }
+                    .sortedWith(
+                        compareByDescending<FileItem> { it.effectiveTimestampMs }
+                            .thenByDescending { it.name.lowercase() },
+                    )
+                    .take(4)
                 GalleryFolderSummary(
                     id = enriched.id,
                     name = enriched.name,
@@ -186,8 +211,11 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
         val galleryMedia = manifest.files
             .filter { it.folderId == folderId && (it.mediaKind == "image" || it.mediaKind == "video") }
-            .sortedByDescending { it.createdAt }
             .map { toFileItem(it) }
+            .sortedWith(
+                compareByDescending<FileItem> { it.effectiveTimestampMs }
+                    .thenByDescending { it.name.lowercase() },
+            )
 
         val stats = StorageStats(
             totalFiles = manifest.files.size,
@@ -224,7 +252,18 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         telegramMessageId = rec.telegramMessageId,
         createdAt = rec.createdAt,
         updatedAt = rec.updatedAt,
+        takenAt = rec.takenAt,
+        effectiveTimestampMs = resolveEffectiveTimestampMs(rec.takenAt, rec.name, rec.createdAt),
     )
+
+    private fun hasPhotoReadPermission(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(getApplication(), perm) == PackageManager.PERMISSION_GRANTED
+    }
 
     // --- Telegram Direct Auth ---
     fun saveTelegramCredentials(apiIdStr: String, apiHash: String) {
@@ -327,6 +366,25 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+    }
+
+    fun navigateUp(): Boolean {
+        val current = _state.value
+        if (current.searchQuery.isNotEmpty()) {
+            updateSearch("")
+            return true
+        }
+        if (current.currentFolderId != null) {
+            val crumbs = current.breadcrumbs
+            val parentId = if (crumbs.size >= 2) crumbs[crumbs.lastIndex - 1].id else null
+            navigateToFolder(parentId)
+            return true
+        }
+        if (current.activeTab != MainTab.FILES) {
+            selectTab(MainTab.FILES)
+            return true
+        }
+        return false
     }
 
     fun updateSearch(query: String) {
@@ -687,16 +745,153 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // --- Auto-Upload New Pictures ---
+    // --- Auto-Upload New Pictures & Approved Device Folder Backup ---
+    fun scanDeviceFolders(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) _state.update { it.copy(scanningDeviceFolders = true) }
+            try {
+                val maxBytes = tdlib.userProfile.value?.maxFileSizeBytes ?: TelegramLimits.STANDARD_MAX_BYTES
+                val scanned = DeviceBackupScanner.scanPictureFolders(
+                    context = getApplication(),
+                    manifest = tdlib.manifest.value,
+                    prefs = autoUploadPrefs,
+                    maxFileSizeBytes = maxBytes,
+                )
+                _state.update {
+                    it.copy(
+                        deviceFolders = scanned,
+                        scanningDeviceFolders = false,
+                        hasScannedDeviceFolders = true,
+                        autoUpload = autoUploadPrefs.getSettings(),
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(scanningDeviceFolders = false) }
+                if (!silent) emitMessage(e.message ?: "Could not scan device picture folders")
+            }
+        }
+    }
+
+    fun setDeviceFolderApproved(folder: DeviceFolderBackupStatus, approved: Boolean) {
+        autoUploadPrefs.setBucketApproved(folder.bucketId, approved)
+        _state.update { s ->
+            s.copy(
+                autoUpload = autoUploadPrefs.getSettings(),
+                deviceFolders = s.deviceFolders.map {
+                    if (it.bucketId == folder.bucketId) it.copy(approved = approved) else it
+                },
+            )
+        }
+        if (autoUploadPrefs.hasActiveBackup()) {
+            AutoUploadScheduler.scheduleMediaObserver(getApplication())
+            registerForegroundObserver()
+        } else {
+            AutoUploadScheduler.cancel(getApplication())
+            unregisterForegroundObserver()
+        }
+        if (approved) {
+            emitMessage("Approved \"${folder.folderName}\" for backup with exact folder name")
+        } else {
+            emitMessage("Removed \"${folder.folderName}\" from folder backup")
+        }
+    }
+
+    fun backupApprovedDeviceFolders(onlyBucketId: String? = null) {
+        val appCtx = getApplication<Application>()
+        viewModelScope.launch {
+            val maxBytes = tdlib.userProfile.value?.maxFileSizeBytes ?: TelegramLimits.STANDARD_MAX_BYTES
+            val freshFolders = DeviceBackupScanner.scanPictureFolders(
+                context = appCtx,
+                manifest = tdlib.manifest.value,
+                prefs = autoUploadPrefs,
+                maxFileSizeBytes = maxBytes,
+            )
+            val targetFolders = freshFolders.filter { folder ->
+                folder.unbackedUpPhotos > 0 &&
+                    if (onlyBucketId != null) folder.bucketId == onlyBucketId else folder.approved
+            }
+            if (targetFolders.isEmpty()) {
+                emitMessage("All approved folders are already backed up!")
+                _state.update { it.copy(deviceFolders = freshFolders, hasScannedDeviceFolders = true) }
+                return@launch
+            }
+
+            val queue = targetFolders.flatMap { folder ->
+                folder.pendingItems.map { item -> folder.folderName to item }
+            }
+
+            var uploaded = 0
+            for ((idx, pair) in queue.withIndex()) {
+                val (exactFolderName, photo) = pair
+                val title = "Backing up $exactFolderName (${idx + 1}/${queue.size})"
+                _state.update {
+                    it.copy(transfer = TransferProgress(title, photo.displayName, 0.04f, isUpload = true))
+                }
+                TransferNotificationHelper.showProgress(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                    title = title,
+                    subtitle = photo.displayName,
+                    progress = 0.04f,
+                    isUpload = true,
+                    force = true,
+                )
+                try {
+                    val destFolderId = tdlib.ensureFolderPath(null, listOf(exactFolderName))
+                    tdlib.uploadUri(
+                        uri = photo.uri,
+                        folderId = destFolderId,
+                        saveIndexImmediately = false,
+                        onProgress = { pct ->
+                            _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                            TransferNotificationHelper.showProgress(
+                                context = appCtx,
+                                notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                                title = title,
+                                subtitle = photo.displayName,
+                                progress = pct,
+                                isUpload = true,
+                            )
+                        },
+                    )
+                    autoUploadPrefs.markUploaded(photo.mediaId)
+                    uploaded++
+                } catch (e: Exception) {
+                    emitMessage(e.message ?: "Failed to back up ${photo.displayName}")
+                }
+            }
+
+            if (uploaded > 0) {
+                runCatching { tdlib.flushCloudIndex() }
+                val folderSummary = if (targetFolders.size == 1) "\"${targetFolders.first().folderName}\"" else "${targetFolders.size} folders"
+                val doneMsg = "Backed up $uploaded picture${if (uploaded == 1) "" else "s"} to $folderSummary"
+                emitMessage(doneMsg)
+                TransferNotificationHelper.showComplete(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                    title = "Folder backup complete",
+                    message = doneMsg,
+                    isUpload = true,
+                )
+            } else {
+                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_UPLOAD_ID)
+            }
+            _state.update { it.copy(transfer = null) }
+            scanDeviceFolders(silent = true)
+        }
+    }
+
     private fun registerForegroundObserver() {
         if (mediaObserver != null) return
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                if (autoUploadPrefs.getSettings().enabled && tdlib.userProfile.value != null) {
-                    AutoUploadScheduler.triggerImmediateSync(getApplication())
+                if (tdlib.userProfile.value != null) {
+                    if (autoUploadPrefs.hasActiveBackup()) {
+                        AutoUploadScheduler.triggerImmediateSync(getApplication())
+                    }
                     viewModelScope.launch {
-                        delay(3500)
-                        _state.update { it.copy(autoUpload = autoUploadPrefs.getSettings()) }
+                        delay(3000)
+                        if (hasPhotoReadPermission()) scanDeviceFolders(silent = true)
                     }
                 }
             }

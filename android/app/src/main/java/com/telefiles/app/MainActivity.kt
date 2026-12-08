@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,9 +16,18 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -32,6 +42,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Collections
@@ -67,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,10 +99,12 @@ import com.telefiles.app.ui.NameInputDialog
 import com.telefiles.app.ui.PreviewDialog
 import com.telefiles.app.ui.QrScannerDialog
 import com.telefiles.app.ui.SettingsScreen
+import com.telefiles.app.ui.TelefilesMotion
 import com.telefiles.app.ui.TelefilesViewModel
 import com.telefiles.app.ui.TransferProgressBanner
 import com.telefiles.app.ui.UpdatesQuickDialog
 import com.telefiles.app.ui.UploadActionsSheet
+import com.telefiles.app.ui.tabTransitionSpec
 import com.telefiles.app.ui.theme.LocalTelefilesColors
 import com.telefiles.app.ui.theme.TelefilesBlue
 import com.telefiles.app.ui.theme.TelefilesBlueDark
@@ -152,6 +166,7 @@ fun TelefilesApp(
     var previewPair by remember { mutableStateOf<Pair<FileItem, List<FileItem>>?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
     var pendingAutoUploadConfig by remember { mutableStateOf<Triple<Boolean, String?, String>?>(null) }
+    var pendingDeviceScan by remember { mutableStateOf(false) }
     var askedNotifications by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -199,11 +214,32 @@ fun TelefilesApp(
     ) { granted ->
         val pending = pendingAutoUploadConfig
         pendingAutoUploadConfig = null
-        if (granted && pending != null) {
+        val wantScan = pendingDeviceScan
+        pendingDeviceScan = false
+        if (granted) {
             ensureNotificationPermission()
-            vm.configureAutoUpload(pending.first, pending.second, pending.third)
-        } else if (!granted) {
+            if (pending != null) {
+                vm.configureAutoUpload(pending.first, pending.second, pending.third)
+            }
+            if (wantScan) {
+                vm.scanDeviceFolders()
+            }
+        } else if (pending != null) {
             vm.configureAutoUpload(false, null, "Camera Uploads")
+        }
+    }
+
+    fun requestDeviceFolderScan() {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            vm.scanDeviceFolders()
+        } else {
+            pendingDeviceScan = true
+            photoPermissionLauncher.launch(permission)
         }
     }
 
@@ -234,7 +270,17 @@ fun TelefilesApp(
         }
     }
 
-    // Request notification permission once user enters main drive so background transfers show in notification bar
+    // Hierarchical Android Back button handling:
+    // 1) Clear active search -> 2) Go up to parent folder -> 3) Return to Files tab -> 4) Exit app at Files root
+    val canNavigateBackInApp = state.user != null && (
+        state.searchQuery.isNotEmpty() ||
+            state.currentFolderId != null ||
+            state.activeTab != MainTab.FILES
+        )
+    BackHandler(enabled = canNavigateBackInApp) {
+        vm.navigateUp()
+    }
+
     LaunchedEffect(state.user != null) {
         if (state.user != null && !askedNotifications) {
             askedNotifications = true
@@ -288,6 +334,24 @@ fun TelefilesApp(
             )
         }
     } else {
+        val insideFolder = state.currentFolderId != null && state.activeTab != MainTab.SETTINGS
+        val currentFolderTitle = state.breadcrumbs.lastOrNull()?.name ?: "Telefiles"
+
+        val syncRotation = if (state.syncing) {
+            val infiniteTransition = rememberInfiniteTransition(label = "sync_spin")
+            infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(900, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "sync_angle",
+            ).value
+        } else {
+            0f
+        }
+
         Scaffold(
             containerColor = c.canvas,
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -296,34 +360,69 @@ fun TelefilesApp(
                     TopAppBar(
                         title = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .background(
-                                            Brush.linearGradient(listOf(TelefilesBlue, TelefilesBlueDark)),
-                                            RoundedCornerShape(10.dp),
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(17.dp),
-                                    )
+                                AnimatedContent(
+                                    targetState = insideFolder,
+                                    transitionSpec = {
+                                        (fadeIn(tween(240)) + scaleIn(initialScale = 0.85f, animationSpec = tween(240))) togetherWith
+                                            (fadeOut(tween(180)) + scaleOut(targetScale = 0.85f, animationSpec = tween(180)))
+                                    },
+                                    label = "topbar_leading",
+                                ) { showBack ->
+                                    if (showBack) {
+                                        IconButton(
+                                            onClick = { vm.navigateUp() },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = "Back to parent folder",
+                                                tint = c.textPrimary,
+                                            )
+                                        }
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .background(
+                                                    Brush.linearGradient(listOf(TelefilesBlue, TelefilesBlueDark)),
+                                                    RoundedCornerShape(10.dp),
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                    }
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text(
-                                        text = when (state.activeTab) {
-                                            MainTab.FILES -> "Telefiles"
-                                            MainTab.GALLERY -> "Gallery"
-                                            MainTab.SETTINGS -> "Settings"
+                                    val titleText = when {
+                                        insideFolder -> currentFolderTitle
+                                        state.activeTab == MainTab.FILES -> "Telefiles"
+                                        state.activeTab == MainTab.GALLERY -> "Gallery"
+                                        else -> "Settings"
+                                    }
+                                    AnimatedContent(
+                                        targetState = titleText,
+                                        transitionSpec = {
+                                            fadeIn(tween(240, easing = TelefilesMotion.SmoothOut)) togetherWith
+                                                fadeOut(tween(160))
                                         },
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = c.textPrimary,
-                                    )
+                                        label = "topbar_title",
+                                    ) { shownTitle ->
+                                        Text(
+                                            text = shownTitle,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = c.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     Text(
                                         text = "${user.firstName} · ${user.storageChannelTitle}",
                                         fontSize = 11.sp,
@@ -336,14 +435,28 @@ fun TelefilesApp(
                         },
                         actions = {
                             IconButton(onClick = { vm.toggleLightDark(isDark) }) {
-                                Icon(
-                                    imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                    contentDescription = if (isDark) "Switch to Light Mode" else "Switch to Dark Mode",
-                                    tint = c.textMuted,
-                                )
+                                AnimatedContent(
+                                    targetState = isDark,
+                                    transitionSpec = {
+                                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.7f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow))) togetherWith
+                                            (fadeOut(tween(180)) + scaleOut(targetScale = 0.7f, animationSpec = tween(180)))
+                                    },
+                                    label = "theme_icon",
+                                ) { darkNow ->
+                                    Icon(
+                                        imageVector = if (darkNow) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                        contentDescription = if (darkNow) "Switch to Light Mode" else "Switch to Dark Mode",
+                                        tint = c.textMuted,
+                                    )
+                                }
                             }
                             IconButton(onClick = vm::syncFromTelegram) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Sync from Telegram", tint = c.accent)
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Sync from Telegram",
+                                    tint = c.accent,
+                                    modifier = Modifier.graphicsLayer { rotationZ = syncRotation },
+                                )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -390,7 +503,16 @@ fun TelefilesApp(
                 }
             },
             floatingActionButton = {
-                if (state.activeTab != MainTab.SETTINGS) {
+                AnimatedVisibility(
+                    visible = state.activeTab != MainTab.SETTINGS,
+                    enter = scaleIn(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) + fadeIn(tween(240)),
+                    exit = scaleOut(tween(200)) + fadeOut(tween(180)),
+                ) {
                     FloatingActionButton(
                         onClick = { showUploadSheet = true },
                         containerColor = c.accentButton,
@@ -410,7 +532,9 @@ fun TelefilesApp(
             ) {
                 AnimatedContent(
                     targetState = state.activeTab,
-                    transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
+                    transitionSpec = {
+                        tabTransitionSpec(forward = targetState.ordinal >= initialState.ordinal)
+                    },
                     label = "main_tab",
                 ) { tab ->
                     when (tab) {
@@ -448,11 +572,24 @@ fun TelefilesApp(
                             onShareFile = vm::shareFile,
                             onNewFolder = { activeDialog = ActiveDialog.CreateFolder },
                             onUploadClick = { filePicker.launch(arrayOf("image/*", "video/*")) },
+                            onReviewBackupFolders = {
+                                vm.selectTab(MainTab.SETTINGS)
+                                requestDeviceFolderScan()
+                            },
                         )
 
                         MainTab.SETTINGS -> SettingsScreen(
                             state = state,
                             onSelectTheme = vm::setThemeMode,
+                            onScanDeviceFolders = ::requestDeviceFolderScan,
+                            onToggleDeviceFolderApproved = { folder, approved ->
+                                if (approved) ensureNotificationPermission()
+                                vm.setDeviceFolderApproved(folder, approved)
+                            },
+                            onBackupApprovedFolders = { onlyBucketId ->
+                                ensureNotificationPermission()
+                                vm.backupApprovedDeviceFolders(onlyBucketId)
+                            },
                             onSaveAutoUpload = ::requestAutoUploadSave,
                             onSyncPhotosNow = vm::syncNewPhotosNow,
                             onCheckUpdates = vm::checkForUpdates,
@@ -468,8 +605,8 @@ fun TelefilesApp(
 
                 AnimatedVisibility(
                     visible = state.transfer != null,
-                    enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
-                    exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140)),
+                    enter = slideInVertically(tween(300, easing = TelefilesMotion.SmoothOut)) { it } + fadeIn(tween(240)),
+                    exit = slideOutVertically(tween(240, easing = TelefilesMotion.SmoothInOut)) { it } + fadeOut(tween(200)),
                     modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
                     state.transfer?.let { transfer -> TransferProgressBanner(transfer = transfer) }
@@ -507,10 +644,9 @@ fun TelefilesApp(
 
     previewPair?.let { (file, list) ->
         PreviewDialog(
-            file = file,
+            initialFile = file,
             items = list,
             tdlib = vm.tdlib,
-            onSelect = { previewPair = it to list },
             onDownload = {
                 ensureNotificationPermission()
                 vm.downloadFile(it)

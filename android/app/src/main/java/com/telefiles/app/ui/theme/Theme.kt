@@ -1,5 +1,8 @@
 package com.telefiles.app.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -10,6 +13,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -26,7 +30,6 @@ enum class ThemeMode(val key: String, val label: String) {
     }
 }
 
-// Brand constants (used for fixed brand accents like gradients / camera frame)
 val TelefilesBlue = Color(0xFF0284C7)
 val TelefilesBlueDark = Color(0xFF0369A1)
 val TelefilesBlueLight = Color(0xFF38BDF8)
@@ -131,46 +134,46 @@ private val DarkTelefilesPalette = TelefilesPalette(
 
 val LocalTelefilesColors = staticCompositionLocalOf { LightTelefilesPalette }
 
-private val TelefilesLightColorScheme = lightColorScheme(
-    primary = Color(0xFF0284C7),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0F2FE),
-    onPrimaryContainer = Color(0xFF0369A1),
-    secondary = Color(0xFF334155),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0F2FE),
-    onSecondaryContainer = Color(0xFF0284C7),
-    background = Color(0xFFF4F7FB),
-    onBackground = Color(0xFF0F172A),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFF8FAFC),
-    onSurfaceVariant = Color(0xFF64748B),
-    outline = Color(0xFFE2E8F0),
-    outlineVariant = Color(0xFFE2E8F0),
-    error = Color(0xFFDC2626),
-    onError = Color.White,
-)
+@Composable
+private fun animColor(target: Color, label: String): Color {
+    val color by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = label,
+    )
+    return color
+}
 
-private val TelefilesDarkColorScheme = darkColorScheme(
-    primary = Color(0xFF0EA5E9),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF12304D),
-    onPrimaryContainer = Color(0xFF7DD3FC),
-    secondary = Color(0xFFCBD5E1),
-    onSecondary = Color(0xFF0F172A),
-    secondaryContainer = Color(0xFF12304D),
-    onSecondaryContainer = Color(0xFF38BDF8),
-    background = Color(0xFF0B1120),
-    onBackground = Color(0xFFF8FAFC),
-    surface = Color(0xFF131C31),
-    onSurface = Color(0xFFF8FAFC),
-    surfaceVariant = Color(0xFF1A2540),
-    onSurfaceVariant = Color(0xFF94A3B8),
-    outline = Color(0xFF24324D),
-    outlineVariant = Color(0xFF24324D),
-    error = Color(0xFFF87171),
-    onError = Color(0xFF450A0A),
+@Composable
+private fun animatedPalette(target: TelefilesPalette): TelefilesPalette = TelefilesPalette(
+    isDark = target.isDark,
+    canvas = animColor(target.canvas, "canvas"),
+    surface = animColor(target.surface, "surface"),
+    surfaceMuted = animColor(target.surfaceMuted, "surfaceMuted"),
+    surfaceSubtle = animColor(target.surfaceSubtle, "surfaceSubtle"),
+    topBar = animColor(target.topBar, "topBar"),
+    navBar = animColor(target.navBar, "navBar"),
+    border = animColor(target.border, "border"),
+    borderStrong = animColor(target.borderStrong, "borderStrong"),
+    textPrimary = animColor(target.textPrimary, "textPrimary"),
+    textSecondary = animColor(target.textSecondary, "textSecondary"),
+    textMuted = animColor(target.textMuted, "textMuted"),
+    placeholder = animColor(target.placeholder, "placeholder"),
+    accent = animColor(target.accent, "accent"),
+    accentSoft = animColor(target.accentSoft, "accentSoft"),
+    accentButton = animColor(target.accentButton, "accentButton"),
+    inputBg = animColor(target.inputBg, "inputBg"),
+    danger = animColor(target.danger, "danger"),
+    dangerSoft = animColor(target.dangerSoft, "dangerSoft"),
+    dangerBorder = animColor(target.dangerBorder, "dangerBorder"),
+    success = animColor(target.success, "success"),
+    successSoft = animColor(target.successSoft, "successSoft"),
+    successBorder = animColor(target.successBorder, "successBorder"),
+    successText = animColor(target.successText, "successText"),
+    chipSelectedBg = animColor(target.chipSelectedBg, "chipSelectedBg"),
+    chipSelectedText = animColor(target.chipSelectedText, "chipSelectedText"),
+    heroStart = animColor(target.heroStart, "heroStart"),
+    heroEnd = animColor(target.heroEnd, "heroEnd"),
 )
 
 private fun buildTypography(palette: TelefilesPalette) = Typography(
@@ -216,8 +219,50 @@ fun TelefilesTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val palette = if (isDark) DarkTelefilesPalette else LightTelefilesPalette
-    val colorScheme = if (isDark) TelefilesDarkColorScheme else TelefilesLightColorScheme
+    val palette = animatedPalette(if (isDark) DarkTelefilesPalette else LightTelefilesPalette)
+    val colorScheme = if (isDark) {
+        darkColorScheme(
+            primary = palette.accentButton,
+            onPrimary = Color.White,
+            primaryContainer = palette.accentSoft,
+            onPrimaryContainer = palette.accent,
+            secondary = palette.textSecondary,
+            onSecondary = Color(0xFF0F172A),
+            secondaryContainer = palette.accentSoft,
+            onSecondaryContainer = palette.accent,
+            background = palette.canvas,
+            onBackground = palette.textPrimary,
+            surface = palette.surface,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceMuted,
+            onSurfaceVariant = palette.textMuted,
+            outline = palette.border,
+            outlineVariant = palette.border,
+            error = palette.danger,
+            onError = Color(0xFF450A0A),
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.accentButton,
+            onPrimary = Color.White,
+            primaryContainer = palette.accentSoft,
+            onPrimaryContainer = palette.accent,
+            secondary = palette.textSecondary,
+            onSecondary = Color.White,
+            secondaryContainer = palette.accentSoft,
+            onSecondaryContainer = palette.accent,
+            background = palette.canvas,
+            onBackground = palette.textPrimary,
+            surface = palette.surface,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceMuted,
+            onSurfaceVariant = palette.textMuted,
+            outline = palette.border,
+            outlineVariant = palette.border,
+            error = palette.danger,
+            onError = Color.White,
+        )
+    }
 
     CompositionLocalProvider(LocalTelefilesColors provides palette) {
         MaterialTheme(

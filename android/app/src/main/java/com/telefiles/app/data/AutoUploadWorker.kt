@@ -20,6 +20,7 @@ data class AutoUploadSettings(
     val targetFolderName: String = "Camera Uploads",
     val uploadedCount: Int = 0,
     val sinceEpochSec: Long = 0L,
+    val approvedBuckets: Set<String> = emptySet(),
 )
 
 class AutoUploadPrefs(context: Context) {
@@ -32,6 +33,7 @@ class AutoUploadPrefs(context: Context) {
         private const val KEY_SINCE_SEC = "since_sec"
         private const val KEY_UPLOADED_IDS = "uploaded_media_ids"
         private const val KEY_UPLOADED_COUNT = "uploaded_count"
+        private const val KEY_APPROVED_BUCKETS = "approved_bucket_ids"
         const val WORK_NAME = "telefiles_auto_upload_photos"
     }
 
@@ -41,7 +43,20 @@ class AutoUploadPrefs(context: Context) {
         targetFolderName = prefs.getString(KEY_FOLDER_NAME, "Camera Uploads") ?: "Camera Uploads",
         uploadedCount = prefs.getInt(KEY_UPLOADED_COUNT, 0),
         sinceEpochSec = prefs.getLong(KEY_SINCE_SEC, 0L),
+        approvedBuckets = getApprovedBuckets(),
     )
+
+    fun hasActiveBackup(): Boolean = prefs.getBoolean(KEY_ENABLED, false) || getApprovedBuckets().isNotEmpty()
+
+    fun getApprovedBuckets(): Set<String> {
+        return prefs.getStringSet(KEY_APPROVED_BUCKETS, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun setBucketApproved(bucketId: String, approved: Boolean) {
+        val next = getApprovedBuckets().toMutableSet()
+        if (approved) next.add(bucketId) else next.remove(bucketId)
+        prefs.edit().putStringSet(KEY_APPROVED_BUCKETS, next).apply()
+    }
 
     fun setEnabled(enabled: Boolean, folderId: String?, folderName: String) {
         val currentSince = prefs.getLong(KEY_SINCE_SEC, 0L)
@@ -69,8 +84,8 @@ class AutoUploadPrefs(context: Context) {
     fun markUploaded(mediaId: Long) {
         val existing = prefs.getStringSet(KEY_UPLOADED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
         if (existing.add(mediaId.toString())) {
-            val trimmed = if (existing.size > 2000) {
-                existing.mapNotNull { it.toLongOrNull() }.sortedDescending().take(2000).map { it.toString() }.toSet()
+            val trimmed = if (existing.size > 5000) {
+                existing.mapNotNull { it.toLongOrNull() }.sortedDescending().take(5000).map { it.toString() }.toSet()
             } else {
                 existing
             }
@@ -133,12 +148,12 @@ class AutoUploadWorker(
     override suspend fun doWork(): Result {
         val prefs = AutoUploadPrefs(applicationContext)
         val settings = prefs.getSettings()
-        if (!settings.enabled) return Result.success()
+        val approvedBuckets = settings.approvedBuckets
+        if (!settings.enabled && approvedBuckets.isEmpty()) return Result.success()
 
         val tdlib = TdLibManager.getInstance(applicationContext)
         tdlib.startIfConfigured()
 
-        // Wait up to 20s for TDLib session & cloud index to become ready
         val ready = withTimeoutOrNull(20_000L) {
             while (tdlib.userProfile.value == null || !tdlib.indexLoaded.value) {
                 delay(250)
@@ -151,74 +166,133 @@ class AutoUploadWorker(
             return Result.success()
         }
 
-        val targetFolderId = ensureTargetFolder(tdlib, prefs, settings)
-        val sinceSec = settings.sinceEpochSec
+        var uploadedCount = 0
 
-        val projection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DATE_ADDED,
-            MediaStore.Images.Media.SIZE,
-        )
-        val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ?"
-        val selectionArgs = arrayOf(sinceSec.toString())
-        val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} ASC"
+        // 1. Back up unbacked-up pictures from user-approved device folders using the EXACT folder name!
+        if (approvedBuckets.isNotEmpty()) {
+            val folders = DeviceBackupScanner.scanPictureFolders(
+                context = applicationContext,
+                manifest = tdlib.manifest.value,
+                prefs = prefs,
+                maxFileSizeBytes = user.maxFileSizeBytes,
+            ).filter { it.approved && it.pendingItems.isNotEmpty() }
 
-        val pendingIds = mutableListOf<Long>()
-        runCatching {
-            applicationContext.contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                selection,
-                selectionArgs,
-                sortOrder,
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val size = cursor.getLong(sizeCol)
-                    if (size > 0L && size <= user.maxFileSizeBytes && !prefs.isAlreadyUploaded(id)) {
-                        pendingIds.add(id)
-                    }
+            val allPending = folders.flatMap { folder ->
+                folder.pendingItems.map { item -> folder.folderName to item }
+            }.take(30)
+
+            for ((idx, pair) in allPending.withIndex()) {
+                val (exactFolderName, photo) = pair
+                TransferNotificationHelper.showProgress(
+                    context = applicationContext,
+                    notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                    title = "Backing up $exactFolderName (${idx + 1}/${allPending.size})",
+                    subtitle = photo.displayName,
+                    progress = 0.05f,
+                    isUpload = true,
+                    force = true,
+                )
+                val ok = runCatching {
+                    val destFolderId = tdlib.ensureFolderPath(null, listOf(exactFolderName))
+                    tdlib.uploadUri(
+                        uri = photo.uri,
+                        folderId = destFolderId,
+                        saveIndexImmediately = false,
+                        onProgress = { pct ->
+                            TransferNotificationHelper.showProgress(
+                                context = applicationContext,
+                                notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                                title = "Backing up $exactFolderName (${idx + 1}/${allPending.size})",
+                                subtitle = photo.displayName,
+                                progress = pct,
+                                isUpload = true,
+                            )
+                        },
+                    )
+                }.isSuccess
+
+                if (ok) {
+                    prefs.markUploaded(photo.mediaId)
+                    uploadedCount++
                 }
             }
         }
 
-        val batch = pendingIds.take(20)
-        var uploadedCount = 0
-        for ((idx, mediaId) in batch.withIndex()) {
-            val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId)
-            val meta = tdlib.queryUriMeta(contentUri)
-            TransferNotificationHelper.showProgress(
-                context = applicationContext,
-                notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
-                title = "Auto-uploading photo (${idx + 1}/${batch.size})",
-                subtitle = meta.name,
-                progress = 0.05f,
-                isUpload = true,
-                force = true,
-            )
-            val ok = runCatching {
-                tdlib.uploadUri(
-                    uri = contentUri,
-                    folderId = targetFolderId,
-                    saveIndexImmediately = false,
-                    onProgress = { pct ->
-                        TransferNotificationHelper.showProgress(
-                            context = applicationContext,
-                            notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
-                            title = "Auto-uploading photo (${idx + 1}/${batch.size})",
-                            subtitle = meta.name,
-                            progress = pct,
-                            isUpload = true,
-                        )
-                    },
-                )
-            }.isSuccess
+        // 2. Also handle general new-photo Auto-Upload if enabled
+        if (settings.enabled) {
+            val targetFolderId = ensureTargetFolder(tdlib, prefs, settings)
+            val sinceSec = settings.sinceEpochSec
 
-            if (ok) {
-                prefs.markUploaded(mediaId)
-                uploadedCount++
+            val projection = arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.DATE_ADDED,
+                MediaStore.Images.Media.SIZE,
+                MediaStore.Images.Media.BUCKET_ID,
+            )
+            val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ?"
+            val selectionArgs = arrayOf(sinceSec.toString())
+            val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} ASC"
+
+            val pendingIds = mutableListOf<Long>()
+            runCatching {
+                applicationContext.contentResolver.query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    sortOrder,
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+                    val bucketCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val size = cursor.getLong(sizeCol)
+                        val bId = if (bucketCol >= 0) cursor.getString(bucketCol) else null
+                        // Skip buckets already handled via exact-folder-name approved backup above
+                        if (bId != null && bId in approvedBuckets) continue
+                        if (size > 0L && size <= user.maxFileSizeBytes && !prefs.isAlreadyUploaded(id)) {
+                            pendingIds.add(id)
+                        }
+                    }
+                }
+            }
+
+            val batch = pendingIds.take(20)
+            for ((idx, mediaId) in batch.withIndex()) {
+                val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId)
+                val meta = tdlib.queryUriMeta(contentUri)
+                TransferNotificationHelper.showProgress(
+                    context = applicationContext,
+                    notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                    title = "Auto-uploading photo (${idx + 1}/${batch.size})",
+                    subtitle = meta.name,
+                    progress = 0.05f,
+                    isUpload = true,
+                    force = true,
+                )
+                val ok = runCatching {
+                    tdlib.uploadUri(
+                        uri = contentUri,
+                        folderId = targetFolderId,
+                        saveIndexImmediately = false,
+                        onProgress = { pct ->
+                            TransferNotificationHelper.showProgress(
+                                context = applicationContext,
+                                notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                                title = "Auto-uploading photo (${idx + 1}/${batch.size})",
+                                subtitle = meta.name,
+                                progress = pct,
+                                isUpload = true,
+                            )
+                        },
+                    )
+                }.isSuccess
+
+                if (ok) {
+                    prefs.markUploaded(mediaId)
+                    uploadedCount++
+                }
             }
         }
 
@@ -227,13 +301,13 @@ class AutoUploadWorker(
             TransferNotificationHelper.showComplete(
                 context = applicationContext,
                 notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
-                title = "Auto-upload complete",
-                message = "Backed up $uploadedCount new photo${if (uploadedCount == 1) "" else "s"} to ${settings.targetFolderName}.",
+                title = "Photo backup complete",
+                message = "Backed up $uploadedCount picture${if (uploadedCount == 1) "" else "s"} to Telegram Cloud.",
                 isUpload = true,
             )
         }
 
-        if (prefs.getSettings().enabled) {
+        if (prefs.hasActiveBackup()) {
             AutoUploadScheduler.scheduleMediaObserver(applicationContext)
         }
         return Result.success()

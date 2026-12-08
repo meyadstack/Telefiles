@@ -1,5 +1,7 @@
 package com.telefiles.app.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,13 +24,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
@@ -41,6 +49,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -55,16 +64,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.telefiles.app.BuildConfig
+import com.telefiles.app.data.DeviceFolderBackupStatus
 import com.telefiles.app.data.TelegramLimits
 import com.telefiles.app.data.formatBytes
+import com.telefiles.app.data.formatCount
 import com.telefiles.app.ui.theme.LocalTelefilesColors
 import com.telefiles.app.ui.theme.TelefilesBlue
 import com.telefiles.app.ui.theme.TelefilesBlueDark
@@ -74,6 +90,9 @@ import com.telefiles.app.ui.theme.ThemeMode
 fun SettingsScreen(
     state: TelefilesUiState,
     onSelectTheme: (ThemeMode) -> Unit,
+    onScanDeviceFolders: () -> Unit,
+    onToggleDeviceFolderApproved: (DeviceFolderBackupStatus, Boolean) -> Unit,
+    onBackupApprovedFolders: (onlyBucketId: String?) -> Unit,
     onSaveAutoUpload: (Boolean, String?, String) -> Unit,
     onSyncPhotosNow: () -> Unit,
     onCheckUpdates: () -> Unit,
@@ -88,6 +107,12 @@ fun SettingsScreen(
     var targetFolderId by remember(state.autoUpload.targetFolderId) { mutableStateOf(state.autoUpload.targetFolderId) }
     var targetFolderName by remember(state.autoUpload.targetFolderName) { mutableStateOf(state.autoUpload.targetFolderName) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var showAllDeviceFolders by remember { mutableStateOf(false) }
+
+    val totalUnbackedUp = remember(state.deviceFolders) { state.deviceFolders.sumOf { it.unbackedUpPhotos } }
+    val approvedPendingTotal = remember(state.deviceFolders) {
+        state.deviceFolders.filter { it.approved }.sumOf { it.unbackedUpPhotos }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -208,7 +233,168 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Appearance Card (System / Light / Dark)
+        // 2. Device Picture Backup Scanner & Exact-Folder Approval
+        item {
+            SettingsCard(
+                icon = Icons.Rounded.PhotoLibrary,
+                title = "Device Folder Backup",
+                subtitle = "Checks which phone pictures are not backed up yet. Approve any folder to back it up with its exact folder name.",
+                trailingBadge = when {
+                    !state.hasScannedDeviceFolders -> null
+                    totalUnbackedUp > 0 -> "$totalUnbackedUp pending"
+                    else -> "All synced"
+                },
+            ) {
+                if (!state.hasScannedDeviceFolders && !state.scanningDeviceFolders) {
+                    Button(
+                        onClick = onScanDeviceFolders,
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
+                        shape = RoundedCornerShape(11.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Check Unbacked-Up Pictures", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (state.scanningDeviceFolders) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = c.accent)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Checking device picture folders...", fontSize = 13.sp, color = c.textMuted)
+                    }
+                } else if (state.deviceFolders.isEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("No picture folders found on this device.", fontSize = 12.sp, color = c.textMuted)
+                        TextButton(onClick = onScanDeviceFolders) {
+                            Text("Rescan", fontSize = 12.sp, color = c.accent)
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Summary status pill + rescan button
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (totalUnbackedUp > 0) c.surfaceMuted else c.successSoft,
+                            border = BorderStroke(1.dp, if (totalUnbackedUp > 0) c.border else c.successBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = if (totalUnbackedUp > 0) Icons.Rounded.CloudUpload else Icons.Rounded.CloudDone,
+                                        contentDescription = null,
+                                        tint = if (totalUnbackedUp > 0) c.accent else c.success,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (totalUnbackedUp > 0) {
+                                            "${formatCount(totalUnbackedUp, "picture")} not backed up across ${formatCount(state.deviceFolders.count { it.unbackedUpPhotos > 0 }, "folder")}"
+                                        } else {
+                                            "All device pictures are backed up!"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (totalUnbackedUp > 0) c.textPrimary else c.successText,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onScanDeviceFolders,
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Rescan folders", tint = c.accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        // Individual device folders with Approve Switch + exact folder name
+                        val visibleFolders = if (showAllDeviceFolders || state.deviceFolders.size <= 4) {
+                            state.deviceFolders
+                        } else {
+                            state.deviceFolders.take(4)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(animationSpec = tween(320, easing = TelefilesMotion.SmoothOut)),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            visibleFolders.forEach { folder ->
+                                DeviceFolderApprovalRow(
+                                    folder = folder,
+                                    busy = state.transfer != null,
+                                    onToggleApproved = { approved -> onToggleDeviceFolderApproved(folder, approved) },
+                                    onBackupThisFolder = { onBackupApprovedFolders(folder.bucketId) },
+                                )
+                            }
+                        }
+
+                        if (state.deviceFolders.size > 4) {
+                            OutlinedButton(
+                                onClick = { showAllDeviceFolders = !showAllDeviceFolders },
+                                border = BorderStroke(1.dp, c.borderStrong),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().height(38.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = if (showAllDeviceFolders) "Show fewer folders" else "Show all ${state.deviceFolders.size} device folders",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = c.textPrimary,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = if (showAllDeviceFolders) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = c.textMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+
+                        // Primary CTA to back up ALL approved folders at once
+                        if (approvedPendingTotal > 0) {
+                            Spacer(Modifier.height(2.dp))
+                            Button(
+                                onClick = { onBackupApprovedFolders(null) },
+                                enabled = state.transfer == null,
+                                colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                            ) {
+                                Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Back Up All Approved (${formatCount(approvedPendingTotal, "picture")})",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Appearance Card (System / Light / Dark)
         item {
             SettingsCard(
                 icon = Icons.Rounded.Palette,
@@ -253,7 +439,7 @@ fun SettingsScreen(
             }
         }
 
-        // 3. App Updates Card
+        // 4. App Updates Card
         item {
             SettingsCard(
                 icon = Icons.Rounded.SystemUpdate,
@@ -269,7 +455,7 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Auto-Upload New Pictures Card
+        // 5. Auto-Upload New Pictures Card
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -298,9 +484,9 @@ fun SettingsScreen(
                             }
                             Spacer(Modifier.width(12.dp))
                             Column {
-                                Text("Auto-Upload Photos", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                                Text("Auto-Upload New Photos", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                                 Text(
-                                    "Back up new pictures automatically in the background.",
+                                    "Also back up future camera photos into one folder.",
                                     fontSize = 12.sp,
                                     color = c.textMuted,
                                 )
@@ -316,6 +502,9 @@ fun SettingsScreen(
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = c.accentButton,
+                                uncheckedThumbColor = if (c.isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
+                                uncheckedTrackColor = c.surfaceSubtle,
+                                uncheckedBorderColor = c.borderStrong,
                             ),
                         )
                     }
@@ -390,7 +579,7 @@ fun SettingsScreen(
             }
         }
 
-        // 5. QR Device Link Card
+        // 6. QR Device Link Card
         item {
             SettingsCard(
                 icon = Icons.Rounded.QrCodeScanner,
@@ -410,7 +599,7 @@ fun SettingsScreen(
             }
         }
 
-        // 6. Sign Out Card
+        // 7. Sign Out Card
         item {
             Surface(
                 onClick = { showLogoutConfirm = true },
@@ -447,6 +636,125 @@ fun SettingsScreen(
             onDismiss = { showLogoutConfirm = false },
             onConfirm = onLogout,
         )
+    }
+}
+
+@Composable
+private fun DeviceFolderApprovalRow(
+    folder: DeviceFolderBackupStatus,
+    busy: Boolean,
+    onToggleApproved: (Boolean) -> Unit,
+    onBackupThisFolder: () -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    val context = LocalContext.current
+
+    Surface(
+        shape = RoundedCornerShape(13.dp),
+        color = if (folder.approved) c.accentSoft.copy(alpha = if (c.isDark) 0.55f else 0.45f) else c.surfaceMuted,
+        border = BorderStroke(1.dp, if (folder.approved) c.accent.copy(alpha = 0.4f) else c.border),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.surface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (folder.latestThumbUri != null) {
+                        AsyncImage(
+                            model = remember(folder.latestThumbUri) {
+                                ImageRequest.Builder(context)
+                                    .data(folder.latestThumbUri)
+                                    .crossfade(TelefilesMotion.IMAGE_CROSSFADE_MS)
+                                    .build()
+                            },
+                            contentDescription = folder.folderName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
+                    }
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = folder.folderName,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    if (folder.unbackedUpPhotos > 0) {
+                        Text(
+                            text = "${folder.unbackedUpPhotos} not backed up (${formatBytes(folder.unbackedUpBytes)}) · ${folder.backedUpPhotos} saved",
+                            fontSize = 11.sp,
+                            color = c.textMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = c.success, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "All ${folder.totalPhotos} pictures backed up",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = c.successText,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(6.dp))
+                Switch(
+                    checked = folder.approved,
+                    onCheckedChange = onToggleApproved,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = c.accentButton,
+                        uncheckedThumbColor = if (c.isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
+                        uncheckedTrackColor = c.surfaceSubtle,
+                        uncheckedBorderColor = c.borderStrong,
+                    ),
+                )
+            }
+
+            if (folder.approved && folder.unbackedUpPhotos > 0) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onBackupThisFolder,
+                    enabled = !busy,
+                    border = BorderStroke(1.dp, c.accent.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(9.dp),
+                    modifier = Modifier.fillMaxWidth().height(36.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                ) {
+                    Icon(Icons.Rounded.Backup, contentDescription = null, tint = c.accent, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Back up ${folder.unbackedUpPhotos} to \"${folder.folderName}\"",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 

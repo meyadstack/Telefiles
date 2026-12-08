@@ -4,10 +4,13 @@
 
 All files are stored uncompressed inside your private `Telefiles Cloud` Telegram channel, with nested folders and metadata synced via a pinned `telefiles-index.json` manifest.
 
-## Features (v2.1.0)
+## Features (v2.2.0)
 
 - **100% Serverless (Direct MTProto via TDLib)**: Connects natively from Android to Telegram (`com.github.tdlibx:td:1.8.56`) with zero intermediary server.
-- **Modern UI with Light, Dark & System Themes**: Dedicated **Files**, **Gallery**, and **Settings** tabs, quick top-bar Light/Dark toggle, and high-contrast inputs so everything you type is clearly visible.
+- **Smooth Motion & Light/Dark/System Themes**: Fluid directional folder & tab transitions, animated Light/Dark color themes, spring press feedback, image crossfades, and hierarchical Back button navigation inside folders.
+- **Swipeable Photo Lightbox**: Scroll/swipe seamlessly left and right between photos with pinch-to-zoom, double-tap zoom, and instant thumbnail-to-HD crossfades.
+- **Chronological Date & Time Sorting**: All images and media are sorted newest-first by capture date & time (EXIF / MediaStore / filename timestamps) with date section headers in Gallery.
+- **Smart Device Folder Backup (Exact Folder Names)**: Scans your phone's picture folders to detect which pictures aren't backed up yet; approve any folder (e.g. `Camera`, `Screenshots`, `WhatsApp Images`) to back up unbacked-up pictures under the exact same folder name.
 - **Official Telegram Per-File Limits**: Enforces **2 GB (2,000 MiB)** standard and **4 GB (4,000 MiB)** automatically for Telegram Premium accounts.
 - **Live Notification Bar Progress**: Background uploads, downloads, auto-upload backups, and in-app updates display real-time progress and completion status in the Android notification bar.
 - **Multi-File & Whole-Folder Uploads**: Upload multiple files or an entire folder tree while preserving nested subfolders.
@@ -18,7 +21,7 @@ All files are stored uncompressed inside your private `Telefiles Cloud` Telegram
 
 ## Download & Install
 
-Grab the latest **`Telefiles-v2.1.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
+Grab the latest **`Telefiles-v2.2.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
 
 ## Build from Source
 
