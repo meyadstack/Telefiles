@@ -1,0 +1,223 @@
+package com.telefiles.app.data
+
+import android.content.ContentUris
+import android.content.Context
+import android.provider.MediaStore
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
+
+data class AutoUploadSettings(
+    val enabled: Boolean = false,
+    val targetFolderId: String? = null,
+    val targetFolderName: String = "Camera Uploads",
+    val uploadedCount: Int = 0,
+    val sinceEpochSec: Long = 0L,
+)
+
+class AutoUploadPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("telefiles_auto_upload", Context.MODE_PRIVATE)
+
+    companion object {
+        private const val KEY_ENABLED = "enabled"
+        private const val KEY_FOLDER_ID = "folder_id"
+        private const val KEY_FOLDER_NAME = "folder_name"
+        private const val KEY_SINCE_SEC = "since_sec"
+        private const val KEY_UPLOADED_IDS = "uploaded_media_ids"
+        private const val KEY_UPLOADED_COUNT = "uploaded_count"
+        const val WORK_NAME = "telefiles_auto_upload_photos"
+    }
+
+    fun getSettings(): AutoUploadSettings = AutoUploadSettings(
+        enabled = prefs.getBoolean(KEY_ENABLED, false),
+        targetFolderId = prefs.getString(KEY_FOLDER_ID, null),
+        targetFolderName = prefs.getString(KEY_FOLDER_NAME, "Camera Uploads") ?: "Camera Uploads",
+        uploadedCount = prefs.getInt(KEY_UPLOADED_COUNT, 0),
+        sinceEpochSec = prefs.getLong(KEY_SINCE_SEC, 0L),
+    )
+
+    fun setEnabled(enabled: Boolean, folderId: String?, folderName: String) {
+        val currentSince = prefs.getLong(KEY_SINCE_SEC, 0L)
+        val since = if (enabled && currentSince == 0L) System.currentTimeMillis() / 1000L else currentSince
+        prefs.edit()
+            .putBoolean(KEY_ENABLED, enabled)
+            .putString(KEY_FOLDER_ID, folderId)
+            .putString(KEY_FOLDER_NAME, folderName)
+            .putLong(KEY_SINCE_SEC, if (enabled) since else 0L)
+            .apply()
+    }
+
+    fun setTargetFolder(folderId: String?, folderName: String) {
+        prefs.edit()
+            .putString(KEY_FOLDER_ID, folderId)
+            .putString(KEY_FOLDER_NAME, folderName)
+            .apply()
+    }
+
+    fun isAlreadyUploaded(mediaId: Long): Boolean {
+        val set = prefs.getStringSet(KEY_UPLOADED_IDS, emptySet()) ?: emptySet()
+        return mediaId.toString() in set
+    }
+
+    fun markUploaded(mediaId: Long) {
+        val existing = prefs.getStringSet(KEY_UPLOADED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (existing.add(mediaId.toString())) {
+            // Keep bounded to most recent 2,000 IDs
+            val trimmed = if (existing.size > 2000) {
+                existing.mapNotNull { it.toLongOrNull() }.sortedDescending().take(2000).map { it.toString() }.toSet()
+            } else {
+                existing
+            }
+            val nextCount = prefs.getInt(KEY_UPLOADED_COUNT, 0) + 1
+            prefs.edit()
+                .putStringSet(KEY_UPLOADED_IDS, trimmed)
+                .putInt(KEY_UPLOADED_COUNT, nextCount)
+                .apply()
+        }
+    }
+}
+
+object AutoUploadScheduler {
+    fun scheduleMediaObserver(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+            .setTriggerContentUpdateDelay(2, TimeUnit.SECONDS)
+            .setTriggerContentMaxDelay(10, TimeUnit.SECONDS)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<AutoUploadWorker>()
+            .setConstraints(constraints)
+            .build()
+
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            AutoUploadPrefs.WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
+    fun triggerImmediateSync(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<AutoUploadWorker>()
+            .setConstraints(constraints)
+            .build()
+
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "${AutoUploadPrefs.WORK_NAME}_now",
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
+    fun cancel(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(AutoUploadPrefs.WORK_NAME)
+        WorkManager.getInstance(context).cancelUniqueWork("${AutoUploadPrefs.WORK_NAME}_now")
+    }
+}
+
+class AutoUploadWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val prefs = AutoUploadPrefs(applicationContext)
+        val settings = prefs.getSettings()
+        if (!settings.enabled) return Result.success()
+
+        val api = TelefilesApi(applicationContext)
+        val user = runCatching { api.me().user }.getOrNull()
+        if (user == null) {
+            return Result.success()
+        }
+
+        val targetFolderId = ensureTargetFolder(api, prefs, settings)
+        val sinceSec = settings.sinceEpochSec
+
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.SIZE,
+        )
+        val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ?"
+        val selectionArgs = arrayOf(sinceSec.toString())
+        val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} ASC"
+
+        val pendingIds = mutableListOf<Long>()
+        runCatching {
+            applicationContext.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                sortOrder,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val size = cursor.getLong(sizeCol)
+                    if (size > 0L && size <= user.maxFileSizeBytes && !prefs.isAlreadyUploaded(id)) {
+                        pendingIds.add(id)
+                    }
+                }
+            }
+        }
+
+        for (mediaId in pendingIds.take(25)) {
+            val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId)
+            val uploaded = runCatching {
+                api.uploadUri(
+                    uri = contentUri,
+                    folderId = targetFolderId,
+                    maxFileSizeBytes = user.maxFileSizeBytes,
+                    isPremium = user.isPremium,
+                    onProgress = {},
+                )
+            }.isSuccess
+
+            if (uploaded) {
+                prefs.markUploaded(mediaId)
+            }
+        }
+
+        // Re-arm ContentUri watcher for the next incoming picture
+        if (prefs.getSettings().enabled) {
+            AutoUploadScheduler.scheduleMediaObserver(applicationContext)
+        }
+        return Result.success()
+    }
+
+    private suspend fun ensureTargetFolder(
+        api: TelefilesApi,
+        prefs: AutoUploadPrefs,
+        settings: AutoUploadSettings,
+    ): String? {
+        if (!settings.targetFolderId.isNullOrBlank()) {
+            return settings.targetFolderId
+        }
+        val tree = runCatching { api.getFolderTree().folders }.getOrDefault(emptyList())
+        val existing = tree.firstOrNull {
+            it.parentId == null && it.name.equals("Camera Uploads", ignoreCase = true)
+        }
+        if (existing != null) {
+            prefs.setTargetFolder(existing.id, existing.name)
+            return existing.id
+        }
+        val created = runCatching { api.createFolder("Camera Uploads", null) }.getOrNull()
+        if (created != null) {
+            prefs.setTargetFolder(created.id, created.name)
+            return created.id
+        }
+        return null
+    }
+}

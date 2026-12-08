@@ -1,0 +1,233 @@
+package com.telefiles.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import com.telefiles.app.data.FileItem
+import com.telefiles.app.data.formatBytes
+import com.telefiles.app.ui.theme.Slate900
+
+@Composable
+fun PreviewDialog(
+    file: FileItem,
+    items: List<FileItem>,
+    imageLoader: ImageLoader,
+    streamUrlProvider: (String) -> String,
+    onSelect: (FileItem) -> Unit,
+    onDownload: (FileItem) -> Unit,
+    onShare: (FileItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val index = items.indexOfFirst { it.id == file.id }
+    val hasPrev = index > 0
+    val hasNext = index in 0 until items.lastIndex
+
+    var scale by remember(file.id) { mutableFloatStateOf(1f) }
+    var offset by remember(file.id) { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF090D16)),
+        ) {
+            // Top Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF020617))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                }
+                Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                    Text(
+                        text = file.name,
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = buildString {
+                            append(formatBytes(file.size))
+                            if (file.width != null && file.height != null) {
+                                append(" · ${file.width}×${file.height}")
+                            }
+                            if (items.size > 1 && index >= 0) {
+                                append(" · ${index + 1}/${items.size}")
+                            }
+                        },
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                    )
+                }
+                IconButton(onClick = { onShare(file) }) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
+                }
+                Button(
+                    onClick = { onDownload(file) },
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Download", fontSize = 12.sp)
+                }
+            }
+
+            // Main Media Area
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (file.mediaKind == "image") {
+                    AsyncImage(
+                        model = streamUrlProvider(file.id),
+                        imageLoader = imageLoader,
+                        contentDescription = file.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(file.id) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                    scale = nextScale
+                                    offset = if (nextScale > 1f) offset + pan else Offset.Zero
+                                }
+                            }
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y,
+                            ),
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Slate900,
+                        modifier = Modifier.padding(24.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = fileKindIcon(file.mediaKind),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(44.dp),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = file.name,
+                                color = Color.White,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 15.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${file.mimeType} · ${formatBytes(file.size)}",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 12.sp,
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Button(onClick = { onDownload(file) }, shape = RoundedCornerShape(10.dp)) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Download Original")
+                            }
+                        }
+                    }
+                }
+
+                if (hasPrev) {
+                    Surface(
+                        onClick = { onSelect(items[index - 1]) },
+                        shape = CircleShape,
+                        color = Slate900.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 12.dp)
+                            .size(42.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous", tint = Color.White)
+                        }
+                    }
+                }
+
+                if (hasNext) {
+                    Surface(
+                        onClick = { onSelect(items[index + 1]) },
+                        shape = CircleShape,
+                        color = Slate900.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 12.dp)
+                            .size(42.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
