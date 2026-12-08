@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,20 +19,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,18 +48,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.telefiles.app.data.AutoUploadSettings
+import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.ui.theme.DangerRed
-import com.telefiles.app.ui.theme.Slate200
-import com.telefiles.app.ui.theme.Slate500
-import com.telefiles.app.ui.theme.Slate900
-import com.telefiles.app.ui.theme.TelefilesBlue
-import com.telefiles.app.ui.theme.TelefilesBlueSoft
+import com.telefiles.app.ui.theme.LocalTelefilesColors
+import com.telefiles.app.ui.theme.telefilesTextFieldColors
 
 @Composable
 fun NameInputDialog(
@@ -64,17 +69,23 @@ fun NameInputDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     var text by remember { mutableStateOf(initialValue) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) },
+        containerColor = c.surface,
+        shape = RoundedCornerShape(20.dp),
+        title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = c.textPrimary) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
                 label = { Text(label) },
                 singleLine = true,
+                textStyle = TextStyle(fontSize = 15.sp, color = c.textPrimary),
+                colors = telefilesTextFieldColors(),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
         },
@@ -87,12 +98,104 @@ fun NameInputDialog(
                     }
                 },
                 enabled = text.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
+                shape = RoundedCornerShape(10.dp),
             ) {
                 Text(confirmLabel)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = c.textMuted) }
+        },
+    )
+}
+
+@Composable
+fun DeleteFileDialog(
+    file: FileItem,
+    onDismiss: () -> Unit,
+    onConfirm: (alsoDeleteFromDevice: Boolean) -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    var alsoRemoveFromDevice by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(20.dp),
+        icon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = c.danger) },
+        title = {
+            Text(
+                text = "Delete \"${file.name}\"?",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                color = c.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "This removes the file from Telefiles and deletes its copy from your private Telegram storage channel.",
+                    fontSize = 13.sp,
+                    color = c.textMuted,
+                    lineHeight = 19.sp,
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (alsoRemoveFromDevice) c.dangerSoft else c.surfaceMuted,
+                    border = BorderStroke(1.dp, if (alsoRemoveFromDevice) c.dangerBorder else c.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { alsoRemoveFromDevice = !alsoRemoveFromDevice },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = alsoRemoveFromDevice,
+                            onCheckedChange = { alsoRemoveFromDevice = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = DangerRed,
+                                uncheckedColor = c.textMuted,
+                                checkmarkColor = Color.White,
+                            ),
+                        )
+                        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(
+                                text = "Also remove from this device",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.textPrimary,
+                            )
+                            Text(
+                                text = "Delete matching copy from phone Gallery or Downloads as well.",
+                                fontSize = 11.sp,
+                                color = c.textMuted,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm(alsoRemoveFromDevice)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(if (alsoRemoveFromDevice) "Delete Everywhere" else "Delete from Cloud")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = c.textMuted) }
         },
     )
 }
@@ -106,6 +209,7 @@ fun MoveItemDialog(
     onDismiss: () -> Unit,
     onConfirm: (String?) -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     var selectedId by remember { mutableStateOf(currentParentId) }
 
     val excluded = remember(allFolders, excludeFolderId) {
@@ -131,7 +235,9 @@ fun MoveItemDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Move \"$itemName\"", fontWeight = FontWeight.SemiBold, fontSize = 17.sp) },
+        containerColor = c.surface,
+        shape = RoundedCornerShape(20.dp),
+        title = { Text("Move \"$itemName\"", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = c.textPrimary) },
         text = {
             LazyColumn(
                 modifier = Modifier
@@ -158,15 +264,19 @@ fun MoveItemDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onConfirm(selectedId)
-                onDismiss()
-            }) {
+            Button(
+                onClick = {
+                    onConfirm(selectedId)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
+                shape = RoundedCornerShape(10.dp),
+            ) {
                 Text("Move Here")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = c.textMuted) }
         },
     )
 }
@@ -178,9 +288,10 @@ private fun MoveTargetRow(
     isRoot: Boolean,
     onClick: () -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) TelefilesBlueSoft else Color.Transparent,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) c.accentSoft else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
@@ -192,7 +303,7 @@ private fun MoveTargetRow(
             Icon(
                 imageVector = if (isRoot) Icons.Rounded.Storage else Icons.Rounded.Folder,
                 contentDescription = null,
-                tint = if (selected) TelefilesBlue else Slate500,
+                tint = if (selected) c.accent else c.textMuted,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(10.dp))
@@ -200,7 +311,7 @@ private fun MoveTargetRow(
                 text = name,
                 fontSize = 14.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) Slate900 else Slate500,
+                color = if (selected) c.textPrimary else c.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -212,46 +323,135 @@ private fun MoveTargetRow(
 fun ConfirmDeleteDialog(
     title: String,
     description: String,
+    confirmText: String = "Delete",
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) },
-        text = { Text(description, fontSize = 14.sp, color = Slate500) },
+        containerColor = c.surface,
+        shape = RoundedCornerShape(20.dp),
+        title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = c.textPrimary) },
+        text = { Text(description, fontSize = 14.sp, color = c.textMuted, lineHeight = 20.sp) },
         confirmButton = {
             Button(
                 onClick = {
                     onConfirm()
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+                colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                shape = RoundedCornerShape(10.dp),
             ) {
-                Text("Delete")
+                Text(confirmText)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = c.textMuted) }
         },
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UploadActionsSheet(
+    onDismiss: () -> Unit,
+    onUploadFiles: () -> Unit,
+    onUploadFolder: () -> Unit,
+    onCreateFolder: () -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Add to Telefiles", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+            Spacer(Modifier.height(2.dp))
+            SheetActionRow(
+                icon = Icons.Rounded.UploadFile,
+                title = "Upload Files",
+                subtitle = "Select one or multiple photos, videos, or documents",
+                onClick = { onDismiss(); onUploadFiles() },
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.DriveFolderUpload,
+                title = "Upload Entire Folder",
+                subtitle = "Preserves nested subfolders automatically",
+                onClick = { onDismiss(); onUploadFolder() },
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.CreateNewFolder,
+                title = "New Folder",
+                subtitle = "Create a folder inside the current location",
+                onClick = { onDismiss(); onCreateFolder() },
+            )
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun SheetActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = c.surfaceMuted,
+        border = BorderStroke(1.dp, c.border),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = c.accentSoft,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text(subtitle, fontSize = 12.sp, color = c.textMuted)
+            }
+        }
+    }
+}
+
 @Composable
 fun TransferProgressBanner(transfer: TransferProgress, modifier: Modifier = Modifier) {
+    val c = LocalTelefilesColors.current
     val animatedProgress by animateFloatAsState(
         targetValue = transfer.progress.coerceIn(0.04f, 1f),
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 200),
         label = "transfer_progress",
     )
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Slate200),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = c.surface),
+        border = BorderStroke(1.dp, c.border),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (c.isDark) 2.dp else 6.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -259,24 +459,14 @@ fun TransferProgressBanner(transfer: TransferProgress, modifier: Modifier = Modi
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = transfer.label,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Slate900,
-                )
-                Text(
-                    text = "${(transfer.progress * 100).toInt()}%",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TelefilesBlue,
-                )
+                Text(transfer.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text("${(transfer.progress * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.accent)
             }
             Spacer(Modifier.height(2.dp))
             Text(
                 text = transfer.fileName,
                 fontSize = 12.sp,
-                color = Slate500,
+                color = c.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -284,115 +474,9 @@ fun TransferProgressBanner(transfer: TransferProgress, modifier: Modifier = Modi
             LinearProgressIndicator(
                 progress = { animatedProgress },
                 modifier = Modifier.fillMaxWidth().height(6.dp),
-                color = TelefilesBlue,
-                trackColor = Slate200,
+                color = c.accent,
+                trackColor = c.border,
             )
         }
     }
 }
-
-@Composable
-fun AutoUploadDialog(
-    settings: AutoUploadSettings,
-    allFolders: List<FolderItem>,
-    onDismiss: () -> Unit,
-    onRequestSave: (enabled: Boolean, folderId: String?, folderName: String) -> Unit,
-    onSyncNow: () -> Unit,
-) {
-    var enabled by remember(settings.enabled) { mutableStateOf(settings.enabled) }
-    var selectedFolderId by remember(settings.targetFolderId) { mutableStateOf(settings.targetFolderId) }
-    var selectedFolderName by remember(settings.targetFolderName) { mutableStateOf(settings.targetFolderName) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = TelefilesBlue) },
-        title = { Text("Auto-Upload New Pictures", fontWeight = FontWeight.SemiBold, fontSize = 17.sp) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Back up new photos automatically", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Slate900)
-                        Text(
-                            "Watches your gallery and uploads new photos to Telegram.",
-                            fontSize = 12.sp,
-                            color = Slate500,
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(checked = enabled, onCheckedChange = { enabled = it })
-                }
-
-                Text("Destination folder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate500)
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 180.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    item {
-                        MoveTargetRow(
-                            name = "Camera Uploads (Auto)",
-                            selected = selectedFolderId == null,
-                            isRoot = true,
-                            onClick = {
-                                selectedFolderId = null
-                                selectedFolderName = "Camera Uploads"
-                            },
-                        )
-                    }
-                    items(allFolders, key = { it.id }) { folder ->
-                        MoveTargetRow(
-                            name = folder.name,
-                            selected = selectedFolderId == folder.id,
-                            isRoot = false,
-                            onClick = {
-                                selectedFolderId = folder.id
-                                selectedFolderName = folder.name
-                            },
-                        )
-                    }
-                }
-
-                if (settings.uploadedCount > 0) {
-                    Text(
-                        text = "${settings.uploadedCount} new photo${if (settings.uploadedCount == 1) "" else "s"} auto-uploaded so far.",
-                        fontSize = 11.sp,
-                        color = Slate500,
-                    )
-                }
-
-                if (settings.enabled) {
-                    OutlinedButton(
-                        onClick = {
-                            onSyncNow()
-                            onDismiss()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text("Sync New Photos Now", fontSize = 12.sp)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onRequestSave(enabled, selectedFolderId, selectedFolderName)
-                    onDismiss()
-                },
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
-}
-

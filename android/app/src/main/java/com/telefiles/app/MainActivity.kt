@@ -3,11 +3,15 @@ package com.telefiles.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -17,34 +21,42 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Collections
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.DriveFolderUpload
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +78,7 @@ import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.ui.AuthScreen
 import com.telefiles.app.ui.ConfirmDeleteDialog
+import com.telefiles.app.ui.DeleteFileDialog
 import com.telefiles.app.ui.DriveScreen
 import com.telefiles.app.ui.GalleryScreen
 import com.telefiles.app.ui.MainTab
@@ -72,20 +86,19 @@ import com.telefiles.app.ui.MoveItemDialog
 import com.telefiles.app.ui.NameInputDialog
 import com.telefiles.app.ui.PreviewDialog
 import com.telefiles.app.ui.QrScannerDialog
-import com.telefiles.app.ui.SettingsDialog
+import com.telefiles.app.ui.SettingsScreen
 import com.telefiles.app.ui.TelefilesViewModel
 import com.telefiles.app.ui.TransferProgressBanner
-import com.telefiles.app.ui.theme.Slate50
-import com.telefiles.app.ui.theme.Slate500
-import com.telefiles.app.ui.theme.Slate900
+import com.telefiles.app.ui.UpdatesQuickDialog
+import com.telefiles.app.ui.UploadActionsSheet
+import com.telefiles.app.ui.theme.LocalTelefilesColors
 import com.telefiles.app.ui.theme.TelefilesBlue
+import com.telefiles.app.ui.theme.TelefilesBlueDark
 import com.telefiles.app.ui.theme.TelefilesTheme
-
-private enum class QrScanPurpose { LOGIN_FROM_PC, AUTHORIZE_PC }
 
 private sealed interface ActiveDialog {
     data object CreateFolder : ActiveDialog
-    data object Settings : ActiveDialog
+    data object UpdatesQuick : ActiveDialog
     data class RenameFolder(val folder: FolderItem) : ActiveDialog
     data class MoveFolder(val folder: FolderItem) : ActiveDialog
     data class DeleteFolder(val folder: FolderItem) : ActiveDialog
@@ -97,9 +110,27 @@ private sealed interface ActiveDialog {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
-            TelefilesTheme {
-                TelefilesApp()
+            val vm: TelefilesViewModel = viewModel()
+            val state by vm.state.collectAsState()
+            TelefilesTheme(themeMode = state.themeMode) { isDark ->
+                DisposableEffect(isDark) {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isDark) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        },
+                        navigationBarStyle = if (isDark) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        },
+                    )
+                    onDispose {}
+                }
+                TelefilesApp(vm = vm, isDark = isDark)
             }
         }
     }
@@ -107,37 +138,60 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
+fun TelefilesApp(
+    vm: TelefilesViewModel,
+    isDark: Boolean,
+) {
+    val c = LocalTelefilesColors.current
     val context = LocalContext.current
     val state by vm.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeDialog by remember { mutableStateOf<ActiveDialog?>(null) }
+    var showUploadSheet by remember { mutableStateOf(false) }
     var previewPair by remember { mutableStateOf<Pair<FileItem, List<FileItem>>?>(null) }
-    var activeQrScan by remember { mutableStateOf<QrScanPurpose?>(null) }
-    var pendingQrPurpose by remember { mutableStateOf<QrScanPurpose?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
     var pendingAutoUploadConfig by remember { mutableStateOf<Triple<Boolean, String?, String>?>(null) }
+    var askedNotifications by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
+    fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isNotEmpty()) vm.uploadFiles(uris)
+        if (uris.isNotEmpty()) {
+            ensureNotificationPermission()
+            vm.uploadFiles(uris)
+        }
     }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri ->
-        if (treeUri != null) vm.uploadFolderTree(treeUri)
+        if (treeUri != null) {
+            ensureNotificationPermission()
+            vm.uploadFolderTree(treeUri)
+        }
     }
+
+    val deviceDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { _ -> }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val purpose = pendingQrPurpose
-        pendingQrPurpose = null
-        if (granted && purpose != null) {
-            activeQrScan = purpose
-        }
+        if (granted) showQrScanner = true
     }
 
     val photoPermissionLauncher = rememberLauncherForActivityResult(
@@ -146,17 +200,17 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
         val pending = pendingAutoUploadConfig
         pendingAutoUploadConfig = null
         if (granted && pending != null) {
+            ensureNotificationPermission()
             vm.configureAutoUpload(pending.first, pending.second, pending.third)
         } else if (!granted) {
             vm.configureAutoUpload(false, null, "Camera Uploads")
         }
     }
 
-    fun launchQrScanner(purpose: QrScanPurpose) {
+    fun launchQrScanner() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            activeQrScan = purpose
+            showQrScanner = true
         } else {
-            pendingQrPurpose = purpose
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
@@ -172,6 +226,7 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
         if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+            ensureNotificationPermission()
             vm.configureAutoUpload(true, folderId, folderName)
         } else {
             pendingAutoUploadConfig = Triple(true, folderId, folderName)
@@ -179,9 +234,25 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
         }
     }
 
+    // Request notification permission once user enters main drive so background transfers show in notification bar
+    LaunchedEffect(state.user != null) {
+        if (state.user != null && !askedNotifications) {
+            askedNotifications = true
+            ensureNotificationPermission()
+        }
+    }
+
     LaunchedEffect(Unit) {
         vm.messages.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        vm.deviceDeleteIntents.collect { intentSender ->
+            runCatching {
+                deviceDeleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
         }
     }
 
@@ -199,91 +270,135 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
 
     val user = state.user
     if (user == null) {
-        Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
-            Box(modifier = Modifier.padding(padding)) {
-                AuthScreen(
-                    state = state,
-                    onSaveCredentials = vm::saveTelegramCredentials,
-                    onScanQrFromPc = { launchQrScanner(QrScanPurpose.LOGIN_FROM_PC) },
-                    onSendPhone = vm::sendPhoneNumber,
-                    onSubmitCode = vm::submitAuthCode,
-                    onSubmitPassword = vm::submitAuthPassword,
-                    onOpenSettings = { activeDialog = ActiveDialog.Settings },
-                )
-            }
+        Scaffold(
+            containerColor = c.canvas,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { _ ->
+            AuthScreen(
+                state = state,
+                onSaveCredentials = vm::saveTelegramCredentials,
+                onSendPhone = vm::sendPhoneNumber,
+                onSubmitCode = vm::submitAuthCode,
+                onSubmitPassword = vm::submitAuthPassword,
+                onCheckUpdates = {
+                    activeDialog = ActiveDialog.UpdatesQuick
+                    vm.checkForUpdates()
+                },
+                onToggleTheme = { vm.toggleLightDark(isDark) },
+            )
         }
     } else {
         Scaffold(
+            containerColor = c.canvas,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("Telefiles", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Slate900)
-                            Text(
-                                text = "${user.firstName} · ${user.storageChannelTitle}",
-                                fontSize = 11.sp,
-                                color = Slate500,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { launchQrScanner(QrScanPurpose.AUTHORIZE_PC) }) {
-                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Scan PC QR to sign in on PC", tint = TelefilesBlue)
-                        }
-                        IconButton(onClick = vm::syncFromTelegram) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Sync from Telegram", tint = Slate500)
-                        }
-                        IconButton(onClick = { activeDialog = ActiveDialog.Settings }) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "Settings & Updates", tint = Slate500)
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-                )
+                Column {
+                    TopAppBar(
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .background(
+                                            Brush.linearGradient(listOf(TelefilesBlue, TelefilesBlueDark)),
+                                            RoundedCornerShape(10.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = when (state.activeTab) {
+                                            MainTab.FILES -> "Telefiles"
+                                            MainTab.GALLERY -> "Gallery"
+                                            MainTab.SETTINGS -> "Settings"
+                                        },
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = c.textPrimary,
+                                    )
+                                    Text(
+                                        text = "${user.firstName} · ${user.storageChannelTitle}",
+                                        fontSize = 11.sp,
+                                        color = c.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { vm.toggleLightDark(isDark) }) {
+                                Icon(
+                                    imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                    contentDescription = if (isDark) "Switch to Light Mode" else "Switch to Dark Mode",
+                                    tint = c.textMuted,
+                                )
+                            }
+                            IconButton(onClick = vm::syncFromTelegram) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Sync from Telegram", tint = c.accent)
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = c.topBar,
+                            titleContentColor = c.textPrimary,
+                        ),
+                    )
+                    HorizontalDivider(color = c.border, thickness = 1.dp)
+                }
             },
             bottomBar = {
-                NavigationBar(containerColor = Slate50) {
-                    NavigationBarItem(
-                        selected = state.activeTab == MainTab.FILES,
-                        onClick = { vm.selectTab(MainTab.FILES) },
-                        icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                        label = { Text("All Files") },
-                    )
-                    NavigationBarItem(
-                        selected = state.activeTab == MainTab.GALLERY,
-                        onClick = { vm.selectTab(MainTab.GALLERY) },
-                        icon = { Icon(Icons.Rounded.Collections, contentDescription = null) },
-                        label = { Text("Folder Gallery") },
-                    )
+                Column {
+                    HorizontalDivider(color = c.border, thickness = 1.dp)
+                    NavigationBar(containerColor = c.navBar, tonalElevation = 0.dp) {
+                        val navColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = c.accent,
+                            selectedTextColor = c.accent,
+                            indicatorColor = c.accentSoft,
+                            unselectedIconColor = c.textMuted,
+                            unselectedTextColor = c.textMuted,
+                        )
+                        NavigationBarItem(
+                            selected = state.activeTab == MainTab.FILES,
+                            onClick = { vm.selectTab(MainTab.FILES) },
+                            icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                            label = { Text("Files", fontWeight = FontWeight.Medium) },
+                            colors = navColors,
+                        )
+                        NavigationBarItem(
+                            selected = state.activeTab == MainTab.GALLERY,
+                            onClick = { vm.selectTab(MainTab.GALLERY) },
+                            icon = { Icon(Icons.Rounded.Collections, contentDescription = null) },
+                            label = { Text("Gallery", fontWeight = FontWeight.Medium) },
+                            colors = navColors,
+                        )
+                        NavigationBarItem(
+                            selected = state.activeTab == MainTab.SETTINGS,
+                            onClick = { vm.selectTab(MainTab.SETTINGS) },
+                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                            label = { Text("Settings", fontWeight = FontWeight.Medium) },
+                            colors = navColors,
+                        )
+                    }
                 }
             },
             floatingActionButton = {
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SmallFloatingActionButton(
-                        onClick = { activeDialog = ActiveDialog.CreateFolder },
-                        containerColor = Color.White,
-                        contentColor = Slate900,
-                    ) {
-                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New folder")
-                    }
-                    SmallFloatingActionButton(
-                        onClick = { folderPicker.launch(null) },
-                        containerColor = Color.White,
-                        contentColor = TelefilesBlue,
-                    ) {
-                        Icon(Icons.Rounded.DriveFolderUpload, contentDescription = "Upload folder")
-                    }
+                if (state.activeTab != MainTab.SETTINGS) {
                     FloatingActionButton(
-                        onClick = { filePicker.launch(arrayOf("*/*")) },
-                        containerColor = TelefilesBlue,
+                        onClick = { showUploadSheet = true },
+                        containerColor = c.accentButton,
                         contentColor = Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
                     ) {
-                        Icon(Icons.Rounded.Upload, contentDescription = "Upload files")
+                        Icon(Icons.Rounded.Add, contentDescription = "Upload or create folder")
                     }
                 }
             },
@@ -295,7 +410,7 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
             ) {
                 AnimatedContent(
                     targetState = state.activeTab,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
                     label = "main_tab",
                 ) { tab ->
                     when (tab) {
@@ -306,7 +421,10 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
                             onOpenFolderGallery = { vm.navigateToFolder(it, MainTab.GALLERY) },
                             onSearchChange = vm::updateSearch,
                             onPreviewFile = { file, list -> previewPair = file to list },
-                            onDownloadFile = vm::downloadFile,
+                            onDownloadFile = {
+                                ensureNotificationPermission()
+                                vm.downloadFile(it)
+                            },
                             onShareFile = vm::shareFile,
                             onRenameFolder = { activeDialog = ActiveDialog.RenameFolder(it) },
                             onMoveFolder = { activeDialog = ActiveDialog.MoveFolder(it) },
@@ -323,10 +441,27 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
                             tdlib = vm.tdlib,
                             onNavigateFolder = { vm.navigateToFolder(it) },
                             onOpenLightbox = { file, list -> previewPair = file to list },
-                            onDownloadFile = vm::downloadFile,
+                            onDownloadFile = {
+                                ensureNotificationPermission()
+                                vm.downloadFile(it)
+                            },
                             onShareFile = vm::shareFile,
                             onNewFolder = { activeDialog = ActiveDialog.CreateFolder },
                             onUploadClick = { filePicker.launch(arrayOf("image/*", "video/*")) },
+                        )
+
+                        MainTab.SETTINGS -> SettingsScreen(
+                            state = state,
+                            onSelectTheme = vm::setThemeMode,
+                            onSaveAutoUpload = ::requestAutoUploadSave,
+                            onSyncPhotosNow = vm::syncNewPhotosNow,
+                            onCheckUpdates = vm::checkForUpdates,
+                            onInstallUpdate = {
+                                ensureNotificationPermission()
+                                vm.downloadAndInstallUpdate()
+                            },
+                            onScanQrLink = ::launchQrScanner,
+                            onLogout = vm::logout,
                         )
                     }
                 }
@@ -343,23 +478,30 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
         }
     }
 
-    // In-App Camera QR Code Scanner (Bidirectional PC <-> Mobile!)
-    activeQrScan?.let { purpose ->
-        QrScannerDialog(
-            title = if (purpose == QrScanPurpose.LOGIN_FROM_PC) "Scan QR from PC" else "Scan PC Login QR",
-            subtitle = if (purpose == QrScanPurpose.LOGIN_FROM_PC)
-                "Open Telefiles on PC → Link Mobile via QR Code and point camera at the QR."
-            else
-                "Point camera at the Telegram Login QR shown on Telefiles PC to sign in on PC.",
-            onScanned = { scanned ->
-                activeQrScan = null
-                if (purpose == QrScanPurpose.LOGIN_FROM_PC) {
-                    vm.handleScannedPairQrOnLogin(scanned)
+    if (showUploadSheet) {
+        UploadActionsSheet(
+            onDismiss = { showUploadSheet = false },
+            onUploadFiles = {
+                if (state.activeTab == MainTab.GALLERY) {
+                    filePicker.launch(arrayOf("image/*", "video/*"))
                 } else {
-                    vm.handleScannedPcLoginQr(scanned)
+                    filePicker.launch(arrayOf("*/*"))
                 }
             },
-            onDismiss = { activeQrScan = null },
+            onUploadFolder = { folderPicker.launch(null) },
+            onCreateFolder = { activeDialog = ActiveDialog.CreateFolder },
+        )
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            title = "Scan Telegram Login QR",
+            subtitle = "Point your camera at a Telegram QR login code to authorize it with your account.",
+            onScanned = { scanned ->
+                showQrScanner = false
+                vm.handleScannedQrAuthorize(scanned)
+            },
+            onDismiss = { showQrScanner = false },
         )
     }
 
@@ -369,23 +511,25 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
             items = list,
             tdlib = vm.tdlib,
             onSelect = { previewPair = it to list },
-            onDownload = vm::downloadFile,
+            onDownload = {
+                ensureNotificationPermission()
+                vm.downloadFile(it)
+            },
             onShare = vm::shareFile,
+            onDelete = { activeDialog = ActiveDialog.DeleteFile(it) },
             onDismiss = { previewPair = null },
         )
     }
 
     when (val dlg = activeDialog) {
-        ActiveDialog.Settings -> SettingsDialog(
+        ActiveDialog.UpdatesQuick -> UpdatesQuickDialog(
             state = state,
             onDismiss = { activeDialog = null },
-            onScanPcQr = { launchQrScanner(QrScanPurpose.AUTHORIZE_PC) },
-            onSaveAutoUpload = ::requestAutoUploadSave,
-            onSyncPhotosNow = vm::syncNewPhotosNow,
-            onSaveGithubToken = vm::saveGithubToken,
             onCheckUpdates = vm::checkForUpdates,
-            onInstallUpdate = vm::downloadAndInstallUpdate,
-            onLogout = vm::logout,
+            onInstallUpdate = {
+                ensureNotificationPermission()
+                vm.downloadAndInstallUpdate()
+            },
         )
 
         ActiveDialog.CreateFolder -> NameInputDialog(
@@ -441,11 +585,12 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
             onConfirm = { vm.moveFile(dlg.file.id, it) },
         )
 
-        is ActiveDialog.DeleteFile -> ConfirmDeleteDialog(
-            title = "Delete \"${dlg.file.name}\"?",
-            description = "This permanently removes the file from Telefiles and deletes its message from Telegram.",
+        is ActiveDialog.DeleteFile -> DeleteFileDialog(
+            file = dlg.file,
             onDismiss = { activeDialog = null },
-            onConfirm = { vm.deleteFile(dlg.file) },
+            onConfirm = { alsoDeleteFromDevice ->
+                vm.deleteFile(dlg.file, alsoDeleteFromDevice)
+            },
         )
 
         null -> Unit

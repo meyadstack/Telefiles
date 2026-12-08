@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,9 +21,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +67,7 @@ fun PreviewDialog(
     onSelect: (FileItem) -> Unit,
     onDownload: (FileItem) -> Unit,
     onShare: (FileItem) -> Unit,
+    onDelete: (FileItem) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val index = items.indexOfFirst { it.id == file.id }
@@ -90,24 +95,26 @@ fun PreviewDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF090D16)),
+                .background(Color(0xFF060A12))
+                .navigationBarsPadding(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF020617))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .background(Color(0xFF0B1120))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
                 }
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(
                         text = file.name,
                         color = Color.White,
@@ -129,9 +136,21 @@ fun PreviewDialog(
                 IconButton(onClick = { onShare(file) }) {
                     Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
                 }
-                Button(onClick = { onDownload(file) }, shape = RoundedCornerShape(8.dp)) {
+                IconButton(
+                    onClick = {
+                        onDismiss()
+                        onDelete(file)
+                    },
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = Color(0xFFF87171))
+                }
+                Button(
+                    onClick = { onDownload(file) },
+                    colors = ButtonDefaults.buttonColors(containerColor = TelefilesBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text("Save", fontSize = 12.sp)
                 }
             }
@@ -183,7 +202,7 @@ fun PreviewDialog(
                     }
                 } else {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = Slate900,
                         modifier = Modifier.padding(24.dp),
                     ) {
@@ -199,12 +218,20 @@ fun PreviewDialog(
                             Text("${file.mimeType} · ${formatBytes(file.size)}", color = Color(0xFF94A3B8), fontSize = 12.sp)
                             Spacer(Modifier.height(18.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = { onDownload(file) }, shape = RoundedCornerShape(10.dp)) {
+                                Button(
+                                    onClick = { onDownload(file) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TelefilesBlue, contentColor = Color.White),
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
                                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Download")
                                 }
-                                Button(onClick = { onShare(file) }, shape = RoundedCornerShape(10.dp)) {
+                                Button(
+                                    onClick = { onShare(file) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B), contentColor = Color.White),
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
                                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Share")

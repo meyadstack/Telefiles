@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,7 +63,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,13 +77,9 @@ import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.TelegramLimits
 import com.telefiles.app.data.formatBytes
 import com.telefiles.app.data.formatCount
-import com.telefiles.app.ui.theme.DangerRed
-import com.telefiles.app.ui.theme.Slate200
-import com.telefiles.app.ui.theme.Slate50
-import com.telefiles.app.ui.theme.Slate500
-import com.telefiles.app.ui.theme.Slate900
+import com.telefiles.app.ui.theme.LocalTelefilesColors
 import com.telefiles.app.ui.theme.TelefilesBlue
-import com.telefiles.app.ui.theme.TelefilesBlueSoft
+import com.telefiles.app.ui.theme.telefilesTextFieldColors
 import java.io.File
 
 @Composable
@@ -102,18 +101,19 @@ fun DriveScreen(
     onUploadClick: () -> Unit,
     onUploadFolderClick: () -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     val user = state.user
     val maxLimitLabel = TelegramLimits.formatLimitLabel(user?.maxFileSizeBytes ?: TelegramLimits.STANDARD_MAX_BYTES)
 
-    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+    Column(modifier = Modifier.fillMaxSize().background(c.canvas)) {
         BreadcrumbRow(breadcrumbs = state.breadcrumbs, onNavigate = onNavigateFolder)
 
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = onSearchChange,
                 placeholder = { Text("Search files & folders...", fontSize = 14.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Slate500) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.searchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchChange("") }) {
@@ -122,39 +122,48 @@ fun DriveScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(10.dp),
+                textStyle = TextStyle(fontSize = 15.sp, color = c.textPrimary),
+                colors = telefilesTextFieldColors(),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Slate50,
-                border = BorderStroke(1.dp, Slate200),
+                shape = RoundedCornerShape(12.dp),
+                color = c.surface,
+                border = BorderStroke(1.dp, c.border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "${formatBytes(state.stats.totalBytes)} · ${formatCount(state.stats.totalFiles, "file")}",
                         fontSize = 12.sp,
-                        color = Slate500,
-                    )
-                    Text(
-                        text = "Telegram limit: $maxLimitLabel / file${if (user?.isPremium == true) " (Premium)" else ""}",
-                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = TelefilesBlue,
+                        color = c.textSecondary,
                     )
+                    Surface(
+                        shape = RoundedCornerShape(7.dp),
+                        color = c.accentSoft,
+                    ) {
+                        Text(
+                            text = "Max $maxLimitLabel${if (user?.isPremium == true) " · Pro" else ""}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.accent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
         }
 
         if (state.syncing && state.folders.isEmpty() && state.files.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = TelefilesBlue)
+                CircularProgressIndicator(color = c.accent)
             }
         } else if (state.folders.isEmpty() && state.files.isEmpty()) {
             val folderName = state.breadcrumbs.lastOrNull()?.name ?: "My Drive"
@@ -165,27 +174,45 @@ fun DriveScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(Icons.Rounded.Folder, contentDescription = null, tint = Slate200, modifier = Modifier.size(56.dp))
-                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.border),
+                    modifier = Modifier.size(72.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = c.accent, modifier = Modifier.size(36.dp))
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
                 Text(
                     text = if (state.searchQuery.isNotBlank()) "No matching results" else "$folderName is empty",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Slate900,
+                    color = c.textPrimary,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Upload multiple files or an entire folder directly to Telegram (up to $maxLimitLabel each).",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Slate500,
+                    color = c.textMuted,
+                    textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onUploadFolderClick, shape = RoundedCornerShape(10.dp)) {
-                        Icon(Icons.Rounded.DriveFolderUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onUploadFolderClick,
+                        border = BorderStroke(1.dp, c.borderStrong),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.DriveFolderUpload, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Folder")
+                        Text("Folder", color = c.textPrimary)
                     }
-                    Button(onClick = onUploadClick, shape = RoundedCornerShape(10.dp)) {
+                    Button(
+                        onClick = onUploadClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
                         Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Upload Files")
@@ -195,7 +222,7 @@ fun DriveScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (state.folders.isNotEmpty()) {
@@ -204,7 +231,7 @@ fun DriveScreen(
                             text = "Folders (${state.folders.size})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Slate500,
+                            color = c.textMuted,
                             modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                         )
                     }
@@ -226,7 +253,7 @@ fun DriveScreen(
                             text = "Files (${state.files.size})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Slate500,
+                            color = c.textMuted,
                             modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
                         )
                     }
@@ -254,6 +281,7 @@ fun TelegramThumbImage(
     tdlib: TdLibManager,
     modifier: Modifier = Modifier,
 ) {
+    val c = LocalTelefilesColors.current
     var localPath by remember(file.telegramMessageId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(file.telegramMessageId) {
@@ -271,14 +299,14 @@ fun TelegramThumbImage(
         )
     } else {
         Box(
-            modifier = modifier.background(Slate50),
+            modifier = modifier.background(c.surfaceMuted),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = fileKindIcon(file.mediaKind),
                 contentDescription = null,
-                tint = fileKindTint(file.mediaKind),
-                modifier = Modifier.size(20.dp),
+                tint = fileKindTint(file.mediaKind, c.isDark),
+                modifier = Modifier.size(22.dp),
             )
         }
     }
@@ -289,33 +317,34 @@ fun BreadcrumbRow(
     breadcrumbs: List<BreadcrumbItem>,
     onNavigate: (String?) -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Slate50)
+            .background(c.topBar)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         breadcrumbs.forEachIndexed { idx, crumb ->
             val isLast = idx == breadcrumbs.lastIndex
             if (idx > 0) {
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Slate500, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(16.dp))
             }
             Surface(
                 onClick = { onNavigate(crumb.id) },
-                shape = RoundedCornerShape(6.dp),
-                color = if (isLast) Color.White else Color.Transparent,
-                border = if (isLast) BorderStroke(1.dp, Slate200) else null,
+                shape = RoundedCornerShape(8.dp),
+                color = if (isLast) c.accentSoft else Color.Transparent,
+                border = if (isLast) BorderStroke(1.dp, c.accent.copy(alpha = 0.25f)) else null,
             ) {
                 Text(
                     text = crumb.name,
                     fontSize = 13.sp,
                     fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isLast) Slate900 else Slate500,
+                    color = if (isLast) c.accent else c.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                 )
             }
         }
@@ -331,29 +360,30 @@ private fun FolderRowCard(
     onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     var menuOpen by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Slate200),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = c.surface),
+        border = BorderStroke(1.dp, c.border),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = TelefilesBlueSoft,
-                modifier = Modifier.size(40.dp),
+                shape = RoundedCornerShape(11.dp),
+                color = c.accentSoft,
+                modifier = Modifier.size(42.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = TelefilesBlue)
+                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = c.accent, modifier = Modifier.size(22.dp))
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -361,46 +391,51 @@ private fun FolderRowCard(
                 Text(
                     text = folder.name,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Slate900,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = buildString {
                         append(formatCount(folder.fileCount, "file"))
                         if (folder.totalBytes > 0) append(" · ${formatBytes(folder.totalBytes)}")
                     },
                     fontSize = 12.sp,
-                    color = Slate500,
+                    color = c.textMuted,
                 )
             }
             if (folder.mediaCount > 0) {
                 Surface(
                     onClick = onOpenGallery,
                     shape = RoundedCornerShape(8.dp),
-                    color = Slate50,
-                    border = BorderStroke(1.dp, Slate200),
+                    color = c.surfaceMuted,
+                    border = BorderStroke(1.dp, c.border),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Collections, contentDescription = "Open gallery", tint = TelefilesBlue, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.Collections, contentDescription = "Open gallery", tint = c.accent, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("${folder.mediaCount}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Slate900)
+                        Text("${folder.mediaCount}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                     }
                 }
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "Folder actions", tint = Slate500)
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "Folder actions", tint = c.textMuted)
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("Open in Gallery") }, onClick = { menuOpen = false; onOpenGallery() })
-                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; onRename() })
-                    DropdownMenuItem(text = { Text("Move to folder") }, onClick = { menuOpen = false; onMove() })
-                    DropdownMenuItem(text = { Text("Delete", color = DangerRed) }, onClick = { menuOpen = false; onDelete() })
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = c.surface,
+                ) {
+                    DropdownMenuItem(text = { Text("Open in Gallery", color = c.textPrimary) }, onClick = { menuOpen = false; onOpenGallery() })
+                    DropdownMenuItem(text = { Text("Rename", color = c.textPrimary) }, onClick = { menuOpen = false; onRename() })
+                    DropdownMenuItem(text = { Text("Move to folder", color = c.textPrimary) }, onClick = { menuOpen = false; onMove() })
+                    DropdownMenuItem(text = { Text("Delete", color = c.danger) }, onClick = { menuOpen = false; onDelete() })
                 }
             }
         }
@@ -418,15 +453,16 @@ private fun FileRowCard(
     onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     var menuOpen by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Slate200),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = c.surface),
+        border = BorderStroke(1.dp, c.border),
     ) {
         Row(
             modifier = Modifier
@@ -438,8 +474,8 @@ private fun FileRowCard(
                 file = file,
                 tdlib = tdlib,
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp)),
             )
 
             Spacer(Modifier.width(12.dp))
@@ -448,34 +484,39 @@ private fun FileRowCard(
                     text = file.name,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Slate900,
+                    color = c.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = "${formatBytes(file.size)} · ${file.mediaKind.replaceFirstChar { it.uppercase() }}",
                     fontSize = 12.sp,
-                    color = Slate500,
+                    color = c.textMuted,
                 )
             }
 
             IconButton(onClick = onShare) {
-                Icon(Icons.Rounded.Share, contentDescription = "Share ${file.name}", tint = Slate500)
+                Icon(Icons.Rounded.Share, contentDescription = "Share ${file.name}", tint = c.textMuted, modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onDownload) {
-                Icon(Icons.Rounded.Download, contentDescription = "Download ${file.name}", tint = TelefilesBlue)
+                Icon(Icons.Rounded.Download, contentDescription = "Download ${file.name}", tint = c.accent, modifier = Modifier.size(21.dp))
             }
 
             Box {
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "File actions", tint = Slate500)
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "File actions", tint = c.textMuted)
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("Share file") }, onClick = { menuOpen = false; onShare() })
-                    DropdownMenuItem(text = { Text("Download") }, onClick = { menuOpen = false; onDownload() })
-                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; onRename() })
-                    DropdownMenuItem(text = { Text("Move to folder") }, onClick = { menuOpen = false; onMove() })
-                    DropdownMenuItem(text = { Text("Delete", color = DangerRed) }, onClick = { menuOpen = false; onDelete() })
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = c.surface,
+                ) {
+                    DropdownMenuItem(text = { Text("Share file", color = c.textPrimary) }, onClick = { menuOpen = false; onShare() })
+                    DropdownMenuItem(text = { Text("Download", color = c.textPrimary) }, onClick = { menuOpen = false; onDownload() })
+                    DropdownMenuItem(text = { Text("Rename", color = c.textPrimary) }, onClick = { menuOpen = false; onRename() })
+                    DropdownMenuItem(text = { Text("Move to folder", color = c.textPrimary) }, onClick = { menuOpen = false; onMove() })
+                    DropdownMenuItem(text = { Text("Delete", color = c.danger) }, onClick = { menuOpen = false; onDelete() })
                 }
             }
         }
@@ -491,10 +532,10 @@ fun fileKindIcon(kind: String): ImageVector = when (kind) {
     else -> Icons.AutoMirrored.Rounded.InsertDriveFile
 }
 
-fun fileKindTint(kind: String): Color = when (kind) {
-    "image" -> TelefilesBlue
-    "video" -> Color(0xFF4F46E5)
-    "audio" -> Color(0xFF059669)
-    "document" -> Color(0xFFD97706)
-    else -> Slate500
+fun fileKindTint(kind: String, isDark: Boolean = false): Color = when (kind) {
+    "image" -> if (isDark) Color(0xFF38BDF8) else TelefilesBlue
+    "video" -> if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
+    "audio" -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    "document" -> if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    else -> if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
 }

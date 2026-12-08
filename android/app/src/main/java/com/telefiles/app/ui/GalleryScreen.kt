@@ -29,10 +29,12 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,11 +59,8 @@ import com.telefiles.app.data.GalleryFolderSummary
 import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.formatBytes
 import com.telefiles.app.data.formatCount
-import com.telefiles.app.ui.theme.Slate200
-import com.telefiles.app.ui.theme.Slate50
-import com.telefiles.app.ui.theme.Slate500
+import com.telefiles.app.ui.theme.LocalTelefilesColors
 import com.telefiles.app.ui.theme.Slate900
-import com.telefiles.app.ui.theme.TelefilesBlue
 
 @Composable
 fun GalleryScreen(
@@ -73,6 +73,7 @@ fun GalleryScreen(
     onNewFolder: () -> Unit,
     onUploadClick: () -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     var filter by remember(state.currentFolderId) { mutableStateOf("all") }
     val currentName = state.breadcrumbs.lastOrNull()?.name ?: "My Drive"
     val photoCount = state.galleryMedia.count { it.mediaKind == "image" }
@@ -83,12 +84,12 @@ fun GalleryScreen(
         else -> state.galleryMedia
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+    Column(modifier = Modifier.fillMaxSize().background(c.canvas)) {
         BreadcrumbRow(breadcrumbs = state.breadcrumbs, onNavigate = onNavigateFolder)
 
         if (state.syncing && state.gallerySubfolders.isEmpty() && state.galleryMedia.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = TelefilesBlue)
+                CircularProgressIndicator(color = c.accent)
             }
         } else if (state.gallerySubfolders.isEmpty() && state.galleryMedia.isEmpty()) {
             Column(
@@ -98,19 +99,46 @@ fun GalleryScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(Icons.Rounded.Collections, contentDescription = null, tint = Slate200, modifier = Modifier.size(56.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("No photos or videos in $currentName", style = MaterialTheme.typography.titleMedium, color = Slate900)
-                Spacer(Modifier.height(6.dp))
-                Text("Create folders for albums or upload photos & videos here.", style = MaterialTheme.typography.bodyMedium, color = Slate500)
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = onNewFolder, shape = RoundedCornerShape(10.dp)) {
-                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("New Folder")
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.border),
+                    modifier = Modifier.size(72.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Collections, contentDescription = null, tint = c.accent, modifier = Modifier.size(34.dp))
                     }
-                    Button(onClick = onUploadClick, shape = RoundedCornerShape(10.dp)) {
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "No photos or videos in $currentName",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.textPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Create folders for albums or upload photos & videos here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.textMuted,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onNewFolder,
+                        border = BorderStroke(1.dp, c.borderStrong),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("New Folder", color = c.textPrimary)
+                    }
+                    Button(
+                        onClick = onUploadClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
                         Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Upload Media")
@@ -120,16 +148,17 @@ fun GalleryScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item {
                     Column {
-                        Text("$currentName Gallery", style = MaterialTheme.typography.titleMedium, color = Slate900)
+                        Text("$currentName Gallery", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             "${formatCount(state.gallerySubfolders.size, "folder album")} · ${formatCount(state.galleryMedia.size, "media item")}",
                             fontSize = 12.sp,
-                            color = Slate500,
+                            color = c.textMuted,
                         )
                     }
                 }
@@ -140,7 +169,7 @@ fun GalleryScreen(
                             text = "Folder Albums (${state.gallerySubfolders.size})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Slate500,
+                            color = c.textMuted,
                         )
                     }
                     val albumRows = state.gallerySubfolders.chunked(2)
@@ -165,6 +194,12 @@ fun GalleryScreen(
 
                 if (state.galleryMedia.isNotEmpty()) {
                     item {
+                        val chipColors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = c.chipSelectedBg,
+                            selectedLabelColor = c.chipSelectedText,
+                            containerColor = c.surface,
+                            labelColor = c.textSecondary,
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -173,16 +208,19 @@ fun GalleryScreen(
                                 selected = filter == "all",
                                 onClick = { filter = "all" },
                                 label = { Text("All (${state.galleryMedia.size})", fontSize = 12.sp) },
+                                colors = chipColors,
                             )
                             FilterChip(
                                 selected = filter == "image",
                                 onClick = { filter = "image" },
                                 label = { Text("Photos ($photoCount)", fontSize = 12.sp) },
+                                colors = chipColors,
                             )
                             FilterChip(
                                 selected = filter == "video",
                                 onClick = { filter = "video" },
                                 label = { Text("Videos ($videoCount)", fontSize = 12.sp) },
+                                colors = chipColors,
                             )
                         }
                     }
@@ -220,24 +258,25 @@ private fun FolderAlbumCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     val covers = album.previewFiles
 
     Card(
         modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, Slate200),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = c.surface),
+        border = BorderStroke(1.dp, c.border),
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.45f)
-                    .background(Slate50),
+                    .aspectRatio(1.42f)
+                    .background(c.surfaceMuted),
             ) {
                 when (covers.size) {
                     0 -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = Slate200, modifier = Modifier.size(34.dp))
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = c.borderStrong, modifier = Modifier.size(34.dp))
                     }
                     1 -> CoverSlot(covers[0], tdlib, Modifier.fillMaxSize())
                     2 -> Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -264,8 +303,8 @@ private fun FolderAlbumCard(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = Slate900.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(7.dp),
+                    color = Slate900.copy(alpha = 0.8f),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp),
@@ -280,16 +319,16 @@ private fun FolderAlbumCard(
                 }
             }
 
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
                 Text(
                     text = album.name,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Slate900,
+                    color = c.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(formatBytes(album.totalBytes), fontSize = 11.sp, color = Slate500)
+                Text(formatBytes(album.totalBytes), fontSize = 11.sp, color = c.textMuted)
             }
         }
     }
@@ -315,11 +354,12 @@ private fun MediaTile(
     onDownload: () -> Unit,
     onShare: () -> Unit,
 ) {
+    val c = LocalTelefilesColors.current
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Slate50)
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.surfaceMuted)
             .clickable(onClick = onClick),
     ) {
         if (file.mediaKind == "image") {
@@ -331,7 +371,7 @@ private fun MediaTile(
                     .background(Slate900),
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.2f), modifier = Modifier.size(38.dp)) {
+                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.22f), modifier = Modifier.size(38.dp)) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White)
                     }

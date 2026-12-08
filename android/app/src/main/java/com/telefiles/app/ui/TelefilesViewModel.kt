@@ -1,6 +1,8 @@
 package com.telefiles.app.ui
 
 import android.app.Application
+import android.content.Context
+import android.content.IntentSender
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
@@ -15,15 +17,19 @@ import com.telefiles.app.data.AutoUploadScheduler
 import com.telefiles.app.data.AutoUploadSettings
 import com.telefiles.app.data.BreadcrumbItem
 import com.telefiles.app.data.CloudIndexManifest
+import com.telefiles.app.data.DeviceDeleteOutcome
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.data.GalleryFolderSummary
 import com.telefiles.app.data.StorageStats
+import com.telefiles.app.data.StoredFileRecord
 import com.telefiles.app.data.TdAuthState
 import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.TelegramApiCreds
+import com.telefiles.app.data.TransferNotificationHelper
 import com.telefiles.app.data.UpdateReleaseInfo
 import com.telefiles.app.data.UserProfile
+import com.telefiles.app.ui.theme.ThemeMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +41,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class MainTab { FILES, GALLERY }
+enum class MainTab { FILES, GALLERY, SETTINGS }
 
 data class TransferProgress(
     val label: String,
@@ -70,9 +76,9 @@ data class TelefilesUiState(
     val syncing: Boolean = false,
     val transfer: TransferProgress? = null,
     val autoUpload: AutoUploadSettings = AutoUploadSettings(),
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
 
     // In-app updater state
-    val githubToken: String = "",
     val checkingUpdate: Boolean = false,
     val updateInfo: UpdateReleaseInfo? = null,
     val updateError: String? = null,
@@ -82,13 +88,14 @@ data class TelefilesUiState(
 class TelefilesViewModel(application: Application) : AndroidViewModel(application) {
     val tdlib = TdLibManager.getInstance(application.applicationContext)
     private val autoUploadPrefs = AutoUploadPrefs(application.applicationContext)
+    private val uiPrefs = application.applicationContext.getSharedPreferences("telefiles_ui_prefs", Context.MODE_PRIVATE)
     private val updater = AppUpdater(application.applicationContext)
 
     private val _state = MutableStateFlow(
         TelefilesUiState(
             creds = tdlib.getSavedCredentials(),
             autoUpload = autoUploadPrefs.getSettings(),
-            githubToken = updater.getSavedToken(),
+            themeMode = ThemeMode.fromKey(uiPrefs.getString("theme_mode", ThemeMode.SYSTEM.key)),
         ),
     )
     val state: StateFlow<TelefilesUiState> = _state.asStateFlow()
@@ -99,9 +106,13 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
     private val _shareFileEvents = MutableSharedFlow<ShareFileEvent>(extraBufferCapacity = 4)
     val shareFileEvents: SharedFlow<ShareFileEvent> = _shareFileEvents.asSharedFlow()
 
+    private val _deviceDeleteIntents = MutableSharedFlow<IntentSender>(extraBufferCapacity = 4)
+    val deviceDeleteIntents: SharedFlow<IntentSender> = _deviceDeleteIntents.asSharedFlow()
+
     private var mediaObserver: ContentObserver? = null
 
     init {
+        TransferNotificationHelper.ensureChannels(application.applicationContext)
         tdlib.startIfConfigured()
 
         viewModelScope.launch {
@@ -201,7 +212,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun toFileItem(rec: com.telefiles.app.data.StoredFileRecord): FileItem = FileItem(
+    private fun toFileItem(rec: StoredFileRecord): FileItem = FileItem(
         id = rec.id,
         folderId = rec.folderId,
         name = rec.name,
@@ -229,49 +240,6 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             emitMessage("Telegram API credentials saved")
         } catch (e: Exception) {
             _state.update { it.copy(authError = e.message ?: "Invalid Telegram API credentials") }
-        }
-    }
-
-    // Unauthenticated Mobile scans PC's telefiles://pair?apiId=...&apiHash=...&phone=... QR!
-    fun handleScannedPairQrOnLogin(scannedText: String) {
-        viewModelScope.launch {
-            _state.update { it.copy(authLoading = true, authError = null) }
-            try {
-                val uri = Uri.parse(scannedText.trim())
-                if (uri.scheme != "telefiles" || uri.host != "pair") {
-                    throw IllegalArgumentException("Scan the 'Link Mobile via QR Code' shown on your logged-in Telefiles PC.")
-                }
-                val apiId = uri.getQueryParameter("apiId")?.toIntOrNull()
-                    ?: throw IllegalArgumentException("QR code missing Telegram API ID.")
-                val apiHash = uri.getQueryParameter("apiHash")?.takeIf { it.length >= 16 }
-                    ?: throw IllegalArgumentException("QR code missing Telegram API Hash.")
-                val phone = uri.getQueryParameter("phone")?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalArgumentException("QR code missing phone number.")
-
-                val saved = tdlib.saveCredentials(apiId, apiHash)
-                _state.update { it.copy(creds = saved) }
-                tdlib.waitUntilReadyForPhone(saved)
-
-                if (tdlib.authState.value is TdAuthState.WaitPhoneNumber) {
-                    tdlib.sendPhoneNumber(phone)
-                    emitMessage("Code sent! Enter the 5-digit code shown on your PC.")
-                }
-                _state.update { it.copy(authLoading = false) }
-            } catch (e: Exception) {
-                _state.update { it.copy(authLoading = false, authError = e.message ?: "Could not parse PC QR code") }
-            }
-        }
-    }
-
-    // Logged-in Mobile scans unauthenticated PC's tg://login?token=... QR -> authorizes PC!
-    fun handleScannedPcLoginQr(scannedText: String) {
-        viewModelScope.launch {
-            try {
-                tdlib.confirmPcQrLogin(scannedText)
-                emitMessage("PC signed in successfully!")
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Could not authorize PC QR code")
-            }
         }
     }
 
@@ -314,14 +282,34 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun handleScannedQrAuthorize(scannedText: String) {
+        viewModelScope.launch {
+            try {
+                tdlib.confirmQrLink(scannedText)
+                emitMessage("Device authorized via Telegram QR!")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Could not authorize Telegram QR code")
+            }
+        }
+    }
+
     fun logout() {
         viewModelScope.launch {
             unregisterForegroundObserver()
             AutoUploadScheduler.cancel(getApplication())
             tdlib.logout()
-            _state.update { it.copy(currentFolderId = null, searchQuery = "", user = null) }
+            _state.update { it.copy(currentFolderId = null, searchQuery = "", user = null, activeTab = MainTab.FILES) }
             emitMessage("Signed out from Telegram")
         }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        uiPrefs.edit().putString("theme_mode", mode.key).apply()
+        _state.update { it.copy(themeMode = mode) }
+    }
+
+    fun toggleLightDark(currentlyDark: Boolean) {
+        setThemeMode(if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK)
     }
 
     // --- Navigation & Sync ---
@@ -430,35 +418,55 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun deleteFile(file: FileItem) {
+    fun deleteFile(file: FileItem, alsoDeleteFromDevice: Boolean) {
         viewModelScope.launch {
             try {
-                tdlib.deleteFile(file.id)
-                emitMessage("Deleted \"${file.name}\"")
+                tdlib.deleteFileFromCloud(file.id)
+                if (alsoDeleteFromDevice) {
+                    when (val outcome = tdlib.deleteDeviceCopyForFile(file)) {
+                        is DeviceDeleteOutcome.DeletedDirectly -> {
+                            emitMessage("Deleted \"${file.name}\" from Telegram and device")
+                        }
+                        is DeviceDeleteOutcome.NeedsSystemConfirmation -> {
+                            emitMessage("Deleted from Telegram — confirm device removal")
+                            _deviceDeleteIntents.tryEmit(outcome.intentSender)
+                        }
+                        DeviceDeleteOutcome.NothingOnDevice -> {
+                            emitMessage("Deleted \"${file.name}\" from Telegram (no local copy on device)")
+                        }
+                    }
+                } else {
+                    emitMessage("Deleted \"${file.name}\" from Telegram Cloud")
+                }
             } catch (e: Exception) {
                 emitMessage(e.message ?: "Delete failed")
             }
         }
     }
 
-    // --- Uploads (Multiple Files + Whole Folder Tree) ---
+    // --- Uploads with Live Notification Bar Progress ---
     fun uploadFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val targetFolderId = _state.value.currentFolderId
+        val appCtx = getApplication<Application>()
+
         viewModelScope.launch {
             var uploaded = 0
             for ((idx, uri) in uris.withIndex()) {
                 val meta = tdlib.queryUriMeta(uri)
+                val title = "Uploading ${idx + 1} of ${uris.size}"
                 _state.update {
-                    it.copy(
-                        transfer = TransferProgress(
-                            label = "Uploading ${idx + 1} of ${uris.size}",
-                            fileName = meta.name,
-                            progress = 0.05f,
-                            isUpload = true,
-                        ),
-                    )
+                    it.copy(transfer = TransferProgress(title, meta.name, 0.04f, isUpload = true))
                 }
+                TransferNotificationHelper.showProgress(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                    title = title,
+                    subtitle = meta.name,
+                    progress = 0.04f,
+                    isUpload = true,
+                    force = true,
+                )
                 try {
                     tdlib.uploadUri(
                         uri = uri,
@@ -466,6 +474,14 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                         saveIndexImmediately = false,
                         onProgress = { pct ->
                             _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                            TransferNotificationHelper.showProgress(
+                                context = appCtx,
+                                notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                                title = title,
+                                subtitle = meta.name,
+                                progress = pct,
+                                isUpload = true,
+                            )
                         },
                     )
                     uploaded++
@@ -475,14 +491,25 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             }
             if (uploaded > 0) {
                 runCatching { tdlib.flushCloudIndex() }
-                emitMessage(if (uploaded == 1) "Uploaded to Telegram Cloud" else "Uploaded $uploaded files to Telegram Cloud")
+                val doneMsg = if (uploaded == 1) "Uploaded 1 file to Telegram Cloud" else "Uploaded $uploaded files to Telegram Cloud"
+                emitMessage(doneMsg)
+                TransferNotificationHelper.showComplete(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                    title = "Upload complete",
+                    message = doneMsg,
+                    isUpload = true,
+                )
+            } else {
+                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_UPLOAD_ID)
             }
             _state.update { it.copy(transfer = null) }
         }
     }
 
     fun uploadFolderTree(treeUri: Uri) {
-        val rootDoc = DocumentFile.fromTreeUri(getApplication(), treeUri)
+        val appCtx = getApplication<Application>()
+        val rootDoc = DocumentFile.fromTreeUri(appCtx, treeUri)
         if (rootDoc == null || !rootDoc.exists()) {
             emitMessage("Could not access selected folder")
             return
@@ -512,16 +539,20 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             for ((idx, pair) in collected.withIndex()) {
                 val (relFolders, docFile) = pair
                 val fileName = docFile.name ?: "file_${idx + 1}"
+                val title = "Uploading folder (${idx + 1}/${collected.size})"
+                val subtitle = "${relFolders.joinToString("/")}/$fileName"
                 _state.update {
-                    it.copy(
-                        transfer = TransferProgress(
-                            label = "Uploading folder (${idx + 1}/${collected.size})",
-                            fileName = "${relFolders.joinToString("/")}/$fileName",
-                            progress = 0.05f,
-                            isUpload = true,
-                        ),
-                    )
+                    it.copy(transfer = TransferProgress(title, subtitle, 0.04f, isUpload = true))
                 }
+                TransferNotificationHelper.showProgress(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                    title = title,
+                    subtitle = subtitle,
+                    progress = 0.04f,
+                    isUpload = true,
+                    force = true,
+                )
                 try {
                     val destFolderId = tdlib.ensureFolderPath(baseFolderId, relFolders)
                     tdlib.uploadUri(
@@ -530,6 +561,14 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                         saveIndexImmediately = false,
                         onProgress = { pct ->
                             _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                            TransferNotificationHelper.showProgress(
+                                context = appCtx,
+                                notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                                title = title,
+                                subtitle = subtitle,
+                                progress = pct,
+                                isUpload = true,
+                            )
                         },
                     )
                     uploaded++
@@ -540,32 +579,70 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
             if (uploaded > 0) {
                 runCatching { tdlib.flushCloudIndex() }
-                emitMessage("Uploaded \"$topName\" ($uploaded files)")
+                val doneMsg = "Uploaded \"$topName\" ($uploaded files)"
+                emitMessage(doneMsg)
+                TransferNotificationHelper.showComplete(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
+                    title = "Folder upload complete",
+                    message = doneMsg,
+                    isUpload = true,
+                )
+            } else {
+                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_UPLOAD_ID)
             }
             _state.update { it.copy(transfer = null) }
         }
     }
 
-    // --- Downloads & Native File Sharing ---
+    // --- Downloads with Live Notification Bar Progress ---
     fun downloadFile(file: FileItem) {
+        val appCtx = getApplication<Application>()
         viewModelScope.launch {
+            val title = "Downloading from Telegram"
             _state.update {
-                it.copy(
-                    transfer = TransferProgress(
-                        label = "Downloading from Telegram",
-                        fileName = file.name,
-                        progress = 0.05f,
-                        isUpload = false,
-                    ),
-                )
+                it.copy(transfer = TransferProgress(title, file.name, 0.04f, isUpload = false))
             }
+            TransferNotificationHelper.showProgress(
+                context = appCtx,
+                notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                title = title,
+                subtitle = file.name,
+                progress = 0.04f,
+                isUpload = false,
+                force = true,
+            )
             try {
                 val saved = tdlib.saveToDeviceDownloads(file) { pct ->
                     _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                    TransferNotificationHelper.showProgress(
+                        context = appCtx,
+                        notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                        title = title,
+                        subtitle = file.name,
+                        progress = pct,
+                        isUpload = false,
+                    )
                 }
                 emitMessage("Saved to $saved")
+                TransferNotificationHelper.showComplete(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                    title = "Download complete",
+                    message = "Saved ${file.name} to $saved",
+                    isUpload = false,
+                )
             } catch (e: Exception) {
-                emitMessage(e.message ?: "Download failed")
+                val errMsg = e.message ?: "Download failed"
+                emitMessage(errMsg)
+                TransferNotificationHelper.showComplete(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                    title = "Download failed",
+                    message = errMsg,
+                    isUpload = false,
+                    isError = true,
+                )
             } finally {
                 _state.update { it.copy(transfer = null) }
             }
@@ -573,23 +650,36 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareFile(file: FileItem) {
+        val appCtx = getApplication<Application>()
         viewModelScope.launch {
             _state.update {
-                it.copy(
-                    transfer = TransferProgress(
-                        label = "Preparing file to share",
-                        fileName = file.name,
-                        progress = 0.1f,
-                        isUpload = false,
-                    ),
-                )
+                it.copy(transfer = TransferProgress("Preparing file to share", file.name, 0.08f, isUpload = false))
             }
+            TransferNotificationHelper.showProgress(
+                context = appCtx,
+                notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                title = "Preparing share",
+                subtitle = file.name,
+                progress = 0.08f,
+                isUpload = false,
+                force = true,
+            )
             try {
                 val shareUri = tdlib.prepareShareUri(file) { pct ->
                     _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                    TransferNotificationHelper.showProgress(
+                        context = appCtx,
+                        notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                        title = "Preparing share",
+                        subtitle = file.name,
+                        progress = pct,
+                        isUpload = false,
+                    )
                 }
+                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_DOWNLOAD_ID)
                 _shareFileEvents.tryEmit(ShareFileEvent(shareUri, file.mimeType, file.name))
             } catch (e: Exception) {
+                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_DOWNLOAD_ID)
                 emitMessage(e.message ?: "Could not prepare file for sharing")
             } finally {
                 _state.update { it.copy(transfer = null) }
@@ -675,13 +765,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // --- In-App Update Checker ---
-    fun saveGithubToken(token: String) {
-        updater.saveToken(token)
-        _state.update { it.copy(githubToken = updater.getSavedToken(), updateError = null) }
-        emitMessage(if (token.isBlank()) "GitHub token cleared" else "GitHub token saved")
-    }
-
+    // --- In-App Update Checker (Public GitHub Releases — Zero Token Needed!) ---
     fun checkForUpdates() {
         viewModelScope.launch {
             _state.update { it.copy(checkingUpdate = true, updateError = null) }
@@ -697,7 +781,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
     fun downloadAndInstallUpdate() {
         val info = _state.value.updateInfo ?: return
         viewModelScope.launch {
-            _state.update { it.copy(updateDownloadProgress = 0.05f, updateError = null) }
+            _state.update { it.copy(updateDownloadProgress = 0.04f, updateError = null) }
             try {
                 val apkFile = updater.downloadApk(info) { pct ->
                     _state.update { it.copy(updateDownloadProgress = pct) }
@@ -705,7 +789,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.update { it.copy(updateDownloadProgress = null) }
                 val started = updater.launchApkInstaller(apkFile)
                 if (!started) {
-                    emitMessage("Enable 'Install unknown apps' for Telefiles, then tap Install again.")
+                    emitMessage("Allow 'Install unknown apps' for Telefiles, then tap Install again.")
                 }
             } catch (e: Exception) {
                 _state.update {

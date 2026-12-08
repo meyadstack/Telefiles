@@ -13,8 +13,8 @@ android {
         applicationId = "com.telefiles.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "2.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -85,6 +85,7 @@ dependencies {
     // Background Auto-Upload & Folder Tree upload
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // JSON, Coroutines, Coil (local cached images), OkHttp (GitHub Releases in-app updater)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

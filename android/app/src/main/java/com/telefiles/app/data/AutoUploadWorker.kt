@@ -184,26 +184,53 @@ class AutoUploadWorker(
             }
         }
 
-        var uploadedAny = false
-        for (mediaId in pendingIds.take(20)) {
+        val batch = pendingIds.take(20)
+        var uploadedCount = 0
+        for ((idx, mediaId) in batch.withIndex()) {
             val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId)
+            val meta = tdlib.queryUriMeta(contentUri)
+            TransferNotificationHelper.showProgress(
+                context = applicationContext,
+                notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                title = "Auto-uploading photo (${idx + 1}/${batch.size})",
+                subtitle = meta.name,
+                progress = 0.05f,
+                isUpload = true,
+                force = true,
+            )
             val ok = runCatching {
                 tdlib.uploadUri(
                     uri = contentUri,
                     folderId = targetFolderId,
                     saveIndexImmediately = false,
-                    onProgress = {},
+                    onProgress = { pct ->
+                        TransferNotificationHelper.showProgress(
+                            context = applicationContext,
+                            notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                            title = "Auto-uploading photo (${idx + 1}/${batch.size})",
+                            subtitle = meta.name,
+                            progress = pct,
+                            isUpload = true,
+                        )
+                    },
                 )
             }.isSuccess
 
             if (ok) {
                 prefs.markUploaded(mediaId)
-                uploadedAny = true
+                uploadedCount++
             }
         }
 
-        if (uploadedAny) {
+        if (uploadedCount > 0) {
             runCatching { tdlib.flushCloudIndex() }
+            TransferNotificationHelper.showComplete(
+                context = applicationContext,
+                notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                title = "Auto-upload complete",
+                message = "Backed up $uploadedCount new photo${if (uploadedCount == 1) "" else "s"} to ${settings.targetFolderName}.",
+                isUpload = true,
+            )
         }
 
         if (prefs.getSettings().enabled) {

@@ -1,15 +1,20 @@
 package com.telefiles.app.data
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
+import com.telefiles.app.BuildConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,16 +53,26 @@ sealed interface TdAuthState {
 
 class TdLibException(override val message: String, val code: Int = 0) : Exception(message)
 
+sealed interface DeviceDeleteOutcome {
+    data class DeletedDirectly(val count: Int) : DeviceDeleteOutcome
+    data class NeedsSystemConfirmation(val intentSender: IntentSender, val count: Int) : DeviceDeleteOutcome
+    data object NothingOnDevice : DeviceDeleteOutcome
+}
+
 class TdLibManager private constructor(private val appContext: Context) {
 
     companion object {
         private const val PREFS_NAME = "telefiles_tdlib_prefs"
+        private const val LOCAL_URIS_PREFS = "telefiles_local_file_uris"
         private const val KEY_API_ID = "tg_api_id"
         private const val KEY_API_HASH = "tg_api_hash"
         private const val KEY_CHANNEL_ID = "tg_storage_channel_id"
+        private const val KEY_INDEX_MSG_ID = "tg_index_tdlib_msg_id"
         private const val STORAGE_CHANNEL_TITLE = "Telefiles Cloud"
         private const val INDEX_FILENAME = "telefiles-index.json"
         private const val INDEX_CAPTION = "#telefiles_index_v2"
+        private const val MANIFEST_CACHE_FILE = "telefiles_manifest_cache.json"
+        private const val THUMBS_DIR_NAME = "thumbs_v2"
 
         @Volatile
         private var INSTANCE: TdLibManager? = null
@@ -70,6 +85,7 @@ class TdLibManager private constructor(private val appContext: Context) {
     }
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val localUriPrefs = appContext.getSharedPreferences(LOCAL_URIS_PREFS, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexMutex = Mutex()
     private val json = Json {
@@ -87,7 +103,7 @@ class TdLibManager private constructor(private val appContext: Context) {
     private val _userProfile = MutableStateFlow<UserProfile?>(null)
     val userProfile: StateFlow<UserProfile?> = _userProfile.asStateFlow()
 
-    private val _manifest = MutableStateFlow(CloudIndexManifest())
+    private val _manifest = MutableStateFlow(loadLocalCachedManifest())
     val manifest: StateFlow<CloudIndexManifest> = _manifest.asStateFlow()
 
     private val _indexLoaded = MutableStateFlow(false)
@@ -97,13 +113,36 @@ class TdLibManager private constructor(private val appContext: Context) {
     private var storageChatId: Long = prefs.getLong(KEY_CHANNEL_ID, 0L)
 
     @Volatile
-    private var indexTdlibMessageId: Long = 0L
+    private var indexTdlibMessageId: Long = prefs.getLong(KEY_INDEX_MSG_ID, 0L)
 
-    // Pending async callbacks indexed by TDLib temporary messageId / fileId
     private val pendingSendCompletions = ConcurrentHashMap<Long, CompletableDeferred<TdApi.Message>>()
     private val pendingFileDownloads = ConcurrentHashMap<Int, CompletableDeferred<String>>()
     private val fileProgressListeners = ConcurrentHashMap<Int, (Float) -> Unit>()
     private val localThumbCache = ConcurrentHashMap<Long, String>()
+
+    init {
+        // Purge legacy v1 unrotated thumbnail cache once so upright EXIF thumbnails regenerate cleanly
+        runCatching {
+            val legacyThumbs = File(appContext.cacheDir, "thumbs")
+            if (legacyThumbs.exists()) legacyThumbs.deleteRecursively()
+        }
+    }
+
+    private fun manifestCacheFile(): File = File(appContext.filesDir, MANIFEST_CACHE_FILE)
+
+    private fun loadLocalCachedManifest(): CloudIndexManifest {
+        return runCatching {
+            val f = manifestCacheFile()
+            if (f.exists()) json.decodeFromString<CloudIndexManifest>(f.readText(Charsets.UTF_8))
+            else CloudIndexManifest()
+        }.getOrDefault(CloudIndexManifest())
+    }
+
+    private fun persistLocalCachedManifest(m: CloudIndexManifest) {
+        runCatching {
+            manifestCacheFile().writeText(json.encodeToString(m), Charsets.UTF_8)
+        }
+    }
 
     fun getSavedCredentials(): TelegramApiCreds? {
         val apiId = prefs.getInt(KEY_API_ID, 0)
@@ -128,9 +167,7 @@ class TdLibManager private constructor(private val appContext: Context) {
     fun ensureClientStarted(creds: TelegramApiCreds) {
         if (client != null) return
         _authState.value = TdAuthState.Initializing
-        runCatching {
-            Client.execute(TdApi.SetLogVerbosityLevel(1))
-        }
+        runCatching { Client.execute(TdApi.SetLogVerbosityLevel(1)) }
         client = Client.create(
             { obj -> handleUpdate(obj, creds) },
             null,
@@ -140,18 +177,14 @@ class TdLibManager private constructor(private val appContext: Context) {
 
     private fun handleUpdate(obj: TdApi.Object, creds: TelegramApiCreds) {
         when (obj) {
-            is TdApi.UpdateAuthorizationState -> {
-                handleAuthUpdate(obj.authorizationState, creds)
-            }
+            is TdApi.UpdateAuthorizationState -> handleAuthUpdate(obj.authorizationState, creds)
 
             is TdApi.UpdateMessageSendSucceeded -> {
-                val deferred = pendingSendCompletions.remove(obj.oldMessageId)
-                deferred?.complete(obj.message)
+                pendingSendCompletions.remove(obj.oldMessageId)?.complete(obj.message)
             }
 
             is TdApi.UpdateMessageSendFailed -> {
-                val deferred = pendingSendCompletions.remove(obj.oldMessageId)
-                deferred?.completeExceptionally(
+                pendingSendCompletions.remove(obj.oldMessageId)?.completeExceptionally(
                     TdLibException(obj.error?.message ?: "Failed to send file to Telegram", obj.error?.code ?: 0),
                 )
             }
@@ -179,6 +212,7 @@ class TdLibManager private constructor(private val appContext: Context) {
     private fun handleAuthUpdate(state: TdApi.AuthorizationState, creds: TelegramApiCreds) {
         when (state) {
             is TdApi.AuthorizationStateWaitTdlibParameters -> {
+                // Stable paths in filesDir guarantee app updates preserve the Telegram session & all cached data
                 val dbDir = File(appContext.filesDir, "tdlib_db").apply { mkdirs() }
                 val filesDir = File(appContext.filesDir, "tdlib_files").apply { mkdirs() }
                 val params = TdApi.SetTdlibParameters().apply {
@@ -195,7 +229,7 @@ class TdLibManager private constructor(private val appContext: Context) {
                     systemLanguageCode = "en"
                     deviceModel = Build.MODEL ?: "Android"
                     systemVersion = Build.VERSION.RELEASE ?: "14"
-                    applicationVersion = "2.0.0"
+                    applicationVersion = BuildConfig.VERSION_NAME
                 }
                 client?.send(params) {}
             }
@@ -205,8 +239,7 @@ class TdLibManager private constructor(private val appContext: Context) {
             }
 
             is TdApi.AuthorizationStateWaitCode -> {
-                val phoneHint = state.codeInfo?.phoneNumber.orEmpty()
-                _authState.value = TdAuthState.WaitCode(phoneHint)
+                _authState.value = TdAuthState.WaitCode(state.codeInfo?.phoneNumber.orEmpty())
             }
 
             is TdApi.AuthorizationStateWaitPassword -> {
@@ -227,12 +260,8 @@ class TdLibManager private constructor(private val appContext: Context) {
             is TdApi.AuthorizationStateClosed -> {
                 client = null
                 _userProfile.value = null
-                _manifest.value = CloudIndexManifest()
                 _indexLoaded.value = false
-                storageChatId = 0L
-                indexTdlibMessageId = 0L
                 _authState.value = TdAuthState.Idle
-                // Re-initialize client if credentials exist so user can immediately sign in again
                 getSavedCredentials()?.let { ensureClientStarted(it) }
             }
         }
@@ -281,8 +310,7 @@ class TdLibManager private constructor(private val appContext: Context) {
         sendSuspend(TdApi.CheckAuthenticationPassword(password))
     }
 
-    // Logged-in Mobile scans PC's tg://login?token=... QR -> authorizes PC immediately!
-    suspend fun confirmPcQrLogin(link: String) {
+    suspend fun confirmQrLink(link: String) {
         val trimmed = link.trim()
         if (!trimmed.startsWith("tg://login?token=")) {
             throw TdLibException("Invalid Telegram login QR code.")
@@ -291,8 +319,12 @@ class TdLibManager private constructor(private val appContext: Context) {
     }
 
     suspend fun logout() {
-        prefs.edit().remove(KEY_CHANNEL_ID).apply()
+        prefs.edit().remove(KEY_CHANNEL_ID).remove(KEY_INDEX_MSG_ID).apply()
         localThumbCache.clear()
+        runCatching { manifestCacheFile().delete() }
+        storageChatId = 0L
+        indexTdlibMessageId = 0L
+        _manifest.value = CloudIndexManifest()
         runCatching { sendSuspend(TdApi.LogOut()) }
     }
 
@@ -326,7 +358,6 @@ class TdLibManager private constructor(private val appContext: Context) {
             }
         }
 
-        // Load chats list to locate existing Telefiles Cloud private channel
         val chats = runCatching { sendSuspend(TdApi.GetChats(null, 100)) }.getOrNull()
         if (chats != null) {
             for (chatId in chats.chatIds) {
@@ -340,7 +371,6 @@ class TdLibManager private constructor(private val appContext: Context) {
             }
         }
 
-        // Create dedicated private channel
         val createReq = TdApi.CreateNewSupergroupChat().apply {
             title = STORAGE_CHANNEL_TITLE
             isForum = false
@@ -358,15 +388,27 @@ class TdLibManager private constructor(private val appContext: Context) {
 
     suspend fun loadCloudIndex() = indexMutex.withLock {
         val chatId = if (storageChatId != 0L) storageChatId else ensureStorageChannel()
-        var indexMsg: TdApi.Message? = runCatching { sendSuspend(TdApi.GetChatPinnedMessage(chatId)) }.getOrNull()
-            ?.takeIf { isIndexMessage(it) }
+
+        // 1. Try persisted index message ID first, then pinned message, then recent history
+        var indexMsg: TdApi.Message? = null
+        if (indexTdlibMessageId != 0L) {
+            indexMsg = runCatching { sendSuspend(TdApi.GetMessage(chatId, indexTdlibMessageId)) }
+                .getOrNull()
+                ?.takeIf { isIndexMessage(it) }
+        }
+
+        if (indexMsg == null) {
+            indexMsg = runCatching { sendSuspend(TdApi.GetChatPinnedMessage(chatId)) }
+                .getOrNull()
+                ?.takeIf { isIndexMessage(it) }
+        }
 
         if (indexMsg == null) {
             val histReq = TdApi.GetChatHistory().apply {
                 this.chatId = chatId
                 fromMessageId = 0L
                 offset = 0
-                limit = 40
+                limit = 50
                 onlyLocal = false
             }
             val history = runCatching { sendSuspend(histReq) }.getOrNull()
@@ -385,7 +427,9 @@ class TdLibManager private constructor(private val appContext: Context) {
                     }.getOrNull()
                     if (parsed != null) {
                         indexTdlibMessageId = indexMsg.id
+                        prefs.edit().putLong(KEY_INDEX_MSG_ID, indexMsg.id).apply()
                         _manifest.value = parsed
+                        persistLocalCachedManifest(parsed)
                         _indexLoaded.value = true
                         return@withLock
                     }
@@ -393,8 +437,7 @@ class TdLibManager private constructor(private val appContext: Context) {
             }
         }
 
-        indexTdlibMessageId = 0L
-        _manifest.value = CloudIndexManifest(version = 2, updatedAt = Instant.now().toString())
+        // Preserve any locally cached manifest across app updates / transient offline starts — never wipe!
         _indexLoaded.value = true
     }
 
@@ -408,6 +451,7 @@ class TdLibManager private constructor(private val appContext: Context) {
         val chatId = if (storageChatId != 0L) storageChatId else ensureStorageChannel()
         val withTime = updated.copy(version = 2, updatedAt = Instant.now().toString())
         _manifest.value = withTime
+        persistLocalCachedManifest(withTime)
 
         val tmpDir = File(appContext.cacheDir, "index").apply { mkdirs() }
         val tmpFile = File(tmpDir, INDEX_FILENAME)
@@ -416,14 +460,11 @@ class TdLibManager private constructor(private val appContext: Context) {
         val oldIndexId = indexTdlibMessageId
         val sentMsg = sendDocumentMessage(chatId, tmpFile, INDEX_CAPTION, null)
         indexTdlibMessageId = sentMsg.id
+        prefs.edit().putLong(KEY_INDEX_MSG_ID, sentMsg.id).apply()
 
-        runCatching {
-            sendSuspend(TdApi.PinChatMessage(chatId, sentMsg.id, true, false))
-        }
+        runCatching { sendSuspend(TdApi.PinChatMessage(chatId, sentMsg.id, true, false)) }
         if (oldIndexId != 0L && oldIndexId != sentMsg.id) {
-            runCatching {
-                sendSuspend(TdApi.DeleteMessages(chatId, longArrayOf(oldIndexId), true))
-            }
+            runCatching { sendSuspend(TdApi.DeleteMessages(chatId, longArrayOf(oldIndexId), true)) }
         }
     }
 
@@ -442,7 +483,7 @@ class TdLibManager private constructor(private val appContext: Context) {
             inputMessageContent = TdApi.InputMessageDocument(
                 TdApi.InputFileLocal(localFile.absolutePath),
                 null,
-                true, // disableContentTypeDetection = keep original untouched bytes
+                true,
                 TdApi.FormattedText(captionText, emptyArray()),
             )
         }
@@ -457,9 +498,7 @@ class TdLibManager private constructor(private val appContext: Context) {
         pendingSendCompletions[tempMsg.id] = deferred
 
         return try {
-            withTimeout(30 * 60 * 1000L) {
-                deferred.await()
-            }
+            withTimeout(30 * 60 * 1000L) { deferred.await() }
         } finally {
             pendingSendCompletions.remove(tempMsg.id)
             if (docFileId != null) fileProgressListeners.remove(docFileId)
@@ -489,7 +528,7 @@ class TdLibManager private constructor(private val appContext: Context) {
 
     suspend fun ensureFolderPath(baseFolderId: String?, segments: List<String>): String? = indexMutex.withLock {
         var parentId = baseFolderId
-        var folders = _manifest.value.folders.toMutableList()
+        val folders = _manifest.value.folders.toMutableList()
         var changed = false
         val now = Instant.now().toString()
 
@@ -515,7 +554,9 @@ class TdLibManager private constructor(private val appContext: Context) {
             }
         }
         if (changed) {
-            _manifest.value = _manifest.value.copy(folders = folders)
+            val next = _manifest.value.copy(folders = folders)
+            _manifest.value = next
+            persistLocalCachedManifest(next)
         }
         parentId
     }
@@ -588,7 +629,7 @@ class TdLibManager private constructor(private val appContext: Context) {
         saveCloudIndexLocked(updated)
     }
 
-    suspend fun deleteFile(fileId: String) = indexMutex.withLock {
+    suspend fun deleteFileFromCloud(fileId: String) = indexMutex.withLock {
         val current = _manifest.value
         val target = current.files.firstOrNull { it.id == fileId } ?: return@withLock
         if (storageChatId != 0L) {
@@ -596,8 +637,109 @@ class TdLibManager private constructor(private val appContext: Context) {
                 sendSuspend(TdApi.DeleteMessages(storageChatId, longArrayOf(target.telegramMessageId shl 20), true))
             }
         }
+        // Clean local thumbnail cache
+        localThumbCache.remove(target.telegramMessageId)?.let { runCatching { File(it).delete() } }
         val updated = current.copy(files = current.files.filterNot { it.id == fileId })
         saveCloudIndexLocked(updated)
+    }
+
+    // --- Device Copy Removal Support (Delete from Device option) ---
+    fun recordDeviceUri(fileId: String, uri: Uri) {
+        localUriPrefs.edit().putString(fileId, uri.toString()).apply()
+    }
+
+    suspend fun deleteDeviceCopyForFile(file: FileItem): DeviceDeleteOutcome = withContext(Dispatchers.IO) {
+        var deletedDirectCount = 0
+
+        // 1. Delete any downloaded copy in Downloads/Telefiles/
+        @Suppress("DEPRECATION")
+        val legacyDownload = File(
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Telefiles"),
+            file.name,
+        )
+        if (legacyDownload.exists() && legacyDownload.delete()) {
+            deletedDirectCount++
+        }
+
+        // 2. Collect MediaStore URIs (recorded source URI + MediaStore match by displayName & size)
+        val candidateUris = linkedSetOf<Uri>()
+        localUriPrefs.getString(file.id, null)?.let { raw ->
+            val parsed = Uri.parse(raw)
+            if (parsed.scheme == "content" && parsed.authority == MediaStore.AUTHORITY) {
+                candidateUris.add(parsed)
+            } else {
+                // Non-MediaStore document URI: attempt direct delete via DocumentsContract/ContentResolver
+                val ok = runCatching { appContext.contentResolver.delete(parsed, null, null) > 0 }.getOrDefault(false)
+                if (ok) deletedDirectCount++
+            }
+        }
+        localUriPrefs.edit().remove(file.id).apply()
+
+        // Search MediaStore Images, Video, and Downloads for matching name + size
+        val collections = buildList {
+            add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+            }
+        }
+
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.SIZE} = ?"
+        val args = arrayOf(file.name, file.size.toString())
+
+        for (collection in collections) {
+            runCatching {
+                appContext.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        candidateUris.add(ContentUris.withAppendedId(collection, id))
+                    }
+                }
+            }
+        }
+
+        // Filter URIs that still exist
+        val existingUris = candidateUris.filter { uri ->
+            runCatching {
+                appContext.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use {
+                    it.moveToFirst()
+                } ?: false
+            }.getOrDefault(false)
+        }
+
+        if (existingUris.isEmpty()) {
+            return@withContext if (deletedDirectCount > 0) {
+                DeviceDeleteOutcome.DeletedDirectly(deletedDirectCount)
+            } else {
+                DeviceDeleteOutcome.NothingOnDevice
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Try direct delete first (works for files our app created in Downloads/Telefiles), fall back to system confirmation
+            val remaining = mutableListOf<Uri>()
+            for (uri in existingUris) {
+                val deleted = runCatching { appContext.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+                if (deleted) deletedDirectCount++ else remaining.add(uri)
+            }
+            if (remaining.isNotEmpty()) {
+                val pendingIntent = MediaStore.createDeleteRequest(appContext.contentResolver, remaining)
+                return@withContext DeviceDeleteOutcome.NeedsSystemConfirmation(pendingIntent.intentSender, remaining.size)
+            }
+            return@withContext DeviceDeleteOutcome.DeletedDirectly(deletedDirectCount)
+        } else {
+            for (uri in existingUris) {
+                val deleted = runCatching { appContext.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+                if (deleted) deletedDirectCount++
+            }
+            return@withContext if (deletedDirectCount > 0) {
+                DeviceDeleteOutcome.DeletedDirectly(deletedDirectCount)
+            } else {
+                DeviceDeleteOutcome.NothingOnDevice
+            }
+        }
     }
 
     // --- Direct Telegram Upload ---
@@ -634,7 +776,6 @@ class TdLibManager private constructor(private val appContext: Context) {
             throw TdLibException("\"${meta.name}\" (${formatBytes(meta.size)}) exceeds Telegram's $limitLabel per-file limit$upgradeHint.")
         }
 
-        // Copy content URI to a named temp file so TDLib uploads with exact filename
         val uploadDir = File(appContext.cacheDir, "uploads/${UUID.randomUUID()}").apply { mkdirs() }
         val safeName = meta.name.replace(Regex("[/\\\\]"), "_")
         val tempFile = File(uploadDir, safeName)
@@ -662,12 +803,9 @@ class TdLibManager private constructor(private val appContext: Context) {
             var width: Int? = null
             var height: Int? = null
             if (mediaKind == "image") {
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(tempFile.absolutePath, opts)
-                if (opts.outWidth > 0 && opts.outHeight > 0) {
-                    width = opts.outWidth
-                    height = opts.outHeight
-                }
+                val (w, h) = readOrientedImageDimensions(tempFile)
+                width = w
+                height = h
             }
 
             val folderLabel = buildBreadcrumbs(folderId, _manifest.value.folders).joinToString(" / ") { it.name }
@@ -678,17 +816,17 @@ class TdLibManager private constructor(private val appContext: Context) {
                 onProgress = onProgress,
             )
 
-            // Canonical unshifted server message ID so Web (GramJS) and Android (TDLib) share the exact same ID!
             val serverMsgId = sentMsg.id shr 20
 
-            // Cache a lightweight local thumbnail immediately for instant gallery display
+            // Generate upright EXIF-corrected local thumbnail immediately
             if (mediaKind == "image") {
                 createLocalCachedThumbnail(tempFile, serverMsgId)
             }
 
             val now = Instant.now().toString()
+            val fileId = UUID.randomUUID().toString()
             val record = StoredFileRecord(
-                id = UUID.randomUUID().toString(),
+                id = fileId,
                 folderId = folderId,
                 name = meta.name,
                 mimeType = meta.mimeType,
@@ -700,6 +838,7 @@ class TdLibManager private constructor(private val appContext: Context) {
                 createdAt = now,
                 updatedAt = now,
             )
+            recordDeviceUri(fileId, uri)
 
             indexMutex.withLock {
                 val next = _manifest.value.copy(files = listOf(record) + _manifest.value.files)
@@ -707,6 +846,7 @@ class TdLibManager private constructor(private val appContext: Context) {
                     saveCloudIndexLocked(next)
                 } else {
                     _manifest.value = next
+                    persistLocalCachedManifest(next)
                 }
             }
 
@@ -717,20 +857,78 @@ class TdLibManager private constructor(private val appContext: Context) {
         }
     }
 
+    // --- EXIF-Correct Upright Thumbnail & Dimension Helpers ---
+    private fun readExifOrientation(file: File): Int {
+        return runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    }
+
+    private fun readOrientedImageDimensions(file: File): Pair<Int?, Int?> {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null to null
+        val orientation = readExifOrientation(file)
+        val rotated90 = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            orientation == ExifInterface.ORIENTATION_TRANSVERSE
+        return if (rotated90) opts.outHeight to opts.outWidth else opts.outWidth to opts.outHeight
+    }
+
+    private fun applyExifTransform(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                matrix.setRotate(180f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.setRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.setRotate(-90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
+            else -> return bitmap
+        }
+        return runCatching {
+            val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (transformed !== bitmap) bitmap.recycle()
+            transformed
+        }.getOrDefault(bitmap)
+    }
+
     private fun createLocalCachedThumbnail(sourceFile: File, serverMsgId: Long) {
         runCatching {
-            val thumbDir = File(appContext.cacheDir, "thumbs").apply { mkdirs() }
+            val thumbDir = File(appContext.cacheDir, THUMBS_DIR_NAME).apply { mkdirs() }
             val thumbFile = File(thumbDir, "$serverMsgId.jpg")
+            val orientation = readExifOrientation(sourceFile)
+
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
             val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-            val sample = (maxDim / 420).coerceAtLeast(1)
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-            val bmp = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts) ?: return
-            FileOutputStream(thumbFile).use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            var sample = 1
+            while (maxDim / (sample * 2) >= 480) {
+                sample *= 2
             }
-            bmp.recycle()
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val rawBmp = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts) ?: return
+            val uprightBmp = applyExifTransform(rawBmp, orientation)
+
+            FileOutputStream(thumbFile).use { out ->
+                uprightBmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            }
+            uprightBmp.recycle()
             localThumbCache[serverMsgId] = thumbFile.absolutePath
         }
     }
@@ -761,9 +959,7 @@ class TdLibManager private constructor(private val appContext: Context) {
         }
 
         return try {
-            withTimeout(15 * 60 * 1000L) {
-                deferred.await()
-            }
+            withTimeout(15 * 60 * 1000L) { deferred.await() }
         } finally {
             pendingFileDownloads.remove(tdFile.id)
             fileProgressListeners.remove(tdFile.id)
@@ -774,7 +970,7 @@ class TdLibManager private constructor(private val appContext: Context) {
         if (file.mediaKind != "image") return@withContext null
         localThumbCache[file.telegramMessageId]?.takeIf { File(it).exists() }?.let { return@withContext it }
 
-        val diskThumb = File(appContext.cacheDir, "thumbs/${file.telegramMessageId}.jpg")
+        val diskThumb = File(appContext.cacheDir, "$THUMBS_DIR_NAME/${file.telegramMessageId}.jpg")
         if (diskThumb.exists()) {
             localThumbCache[file.telegramMessageId] = diskThumb.absolutePath
             return@withContext diskThumb.absolutePath
@@ -785,21 +981,21 @@ class TdLibManager private constructor(private val appContext: Context) {
             ?: return@withContext null
         val doc = (msg.content as? TdApi.MessageDocument)?.document ?: return@withContext null
 
-        // Prefer Telegram document thumbnail first (fast!), fall back to full file for small images
+        // For standard photos <= 16 MB, download the actual image once so our thumbnail has 100% accurate EXIF upright rotation!
+        if (file.size <= 16 * 1024 * 1024L) {
+            val fullPath = runCatching { downloadTdFile(doc.document, null) }.getOrNull()
+            if (!fullPath.isNullOrBlank()) {
+                createLocalCachedThumbnail(File(fullPath), file.telegramMessageId)
+                return@withContext localThumbCache[file.telegramMessageId] ?: fullPath
+            }
+        }
+
         val thumbTdFile = doc.thumbnail?.file
         if (thumbTdFile != null) {
             val path = runCatching { downloadTdFile(thumbTdFile, null) }.getOrNull()
             if (!path.isNullOrBlank()) {
                 localThumbCache[file.telegramMessageId] = path
                 return@withContext path
-            }
-        }
-
-        if (file.size <= 10 * 1024 * 1024L) {
-            val fullPath = runCatching { downloadTdFile(doc.document, null) }.getOrNull()
-            if (!fullPath.isNullOrBlank()) {
-                createLocalCachedThumbnail(File(fullPath), file.telegramMessageId)
-                return@withContext localThumbCache[file.telegramMessageId] ?: fullPath
             }
         }
         null
@@ -864,7 +1060,6 @@ class TdLibManager private constructor(private val appContext: Context) {
         FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", shareFile)
     }
 
-    // --- Pure Helper Queries ---
     fun getDescendantFolderIds(rootId: String, folders: List<StoredFolderRecord>): Set<String> {
         val set = mutableSetOf(rootId)
         var added = true
