@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Storage
@@ -28,8 +28,6 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -75,17 +74,17 @@ fun NameInputDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = c.textPrimary) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text(label) },
+                placeholder = { Text(label) },
                 singleLine = true,
                 textStyle = TextStyle(fontSize = 15.sp, color = c.textPrimary),
                 colors = telefilesTextFieldColors(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
         },
@@ -98,8 +97,11 @@ fun NameInputDialog(
                     }
                 },
                 enabled = text.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = c.primaryButtonBg,
+                    contentColor = c.primaryButtonText,
+                ),
+                shape = RoundedCornerShape(999.dp),
             ) {
                 Text(confirmLabel)
             }
@@ -122,13 +124,12 @@ fun DeleteFileDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
-        shape = RoundedCornerShape(20.dp),
-        icon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = c.danger) },
+        shape = RoundedCornerShape(24.dp),
         title = {
             Text(
                 text = "Delete \"${file.name}\"?",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 17.sp,
+                fontSize = 18.sp,
                 color = c.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -137,16 +138,16 @@ fun DeleteFileDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "This removes the file from Telefiles and deletes its copy from your private Telegram storage channel.",
-                    fontSize = 13.sp,
+                    text = "Removes this file from Telefiles and deletes its copy from your Telegram channel.",
+                    fontSize = 14.sp,
                     color = c.textMuted,
-                    lineHeight = 19.sp,
+                    lineHeight = 20.sp,
                 )
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = if (alsoRemoveFromDevice) c.dangerSoft else c.surfaceMuted,
-                    border = BorderStroke(1.dp, if (alsoRemoveFromDevice) c.dangerBorder else c.border),
+                    border = if (alsoRemoveFromDevice) BorderStroke(1.dp, c.dangerBorder) else null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { alsoRemoveFromDevice = !alsoRemoveFromDevice },
@@ -167,15 +168,15 @@ fun DeleteFileDialog(
                         Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                             Text(
                                 text = "Also remove from this device",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = c.textPrimary,
                             )
                             Text(
-                                text = "Delete matching copy from phone Gallery or Downloads as well.",
-                                fontSize = 11.sp,
+                                text = "Delete matching copy from phone Gallery or Downloads",
+                                fontSize = 12.sp,
                                 color = c.textMuted,
-                                lineHeight = 15.sp,
+                                lineHeight = 16.sp,
                             )
                         }
                     }
@@ -189,9 +190,9 @@ fun DeleteFileDialog(
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(999.dp),
             ) {
-                Text(if (alsoRemoveFromDevice) "Delete Everywhere" else "Delete from Cloud")
+                Text(if (alsoRemoveFromDevice) "Delete everywhere" else "Delete from cloud")
             }
         },
         dismissButton = {
@@ -236,8 +237,8 @@ fun MoveItemDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
-        shape = RoundedCornerShape(20.dp),
-        title = { Text("Move \"$itemName\"", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = c.textPrimary) },
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Move \"$itemName\"", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = c.textPrimary) },
         text = {
             LazyColumn(
                 modifier = Modifier
@@ -269,10 +270,13 @@ fun MoveItemDialog(
                     onConfirm(selectedId)
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = c.primaryButtonBg,
+                    contentColor = c.primaryButtonText,
+                ),
+                shape = RoundedCornerShape(999.dp),
             ) {
-                Text("Move Here")
+                Text("Move here")
             }
         },
         dismissButton = {
@@ -290,20 +294,20 @@ private fun MoveTargetRow(
 ) {
     val c = LocalTelefilesColors.current
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) c.accentSoft else Color.Transparent,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) c.surfacePill else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = if (isRoot) Icons.Rounded.Storage else Icons.Rounded.Folder,
                 contentDescription = null,
-                tint = if (selected) c.accent else c.textMuted,
+                tint = if (selected) c.textPrimary else c.textMuted,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(10.dp))
@@ -331,8 +335,8 @@ fun ConfirmDeleteDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
-        shape = RoundedCornerShape(20.dp),
-        title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = c.textPrimary) },
+        shape = RoundedCornerShape(24.dp),
+        title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = c.textPrimary) },
         text = { Text(description, fontSize = 14.sp, color = c.textMuted, lineHeight = 20.sp) },
         confirmButton = {
             Button(
@@ -341,7 +345,7 @@ fun ConfirmDeleteDialog(
                     onDismiss()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(999.dp),
             ) {
                 Text(confirmText)
             }
@@ -364,7 +368,7 @@ fun UploadActionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
             modifier = Modifier
@@ -373,27 +377,27 @@ fun UploadActionsSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Add to Telefiles", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
-            Spacer(Modifier.height(2.dp))
+            Text("Add to Telefiles", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+            Spacer(Modifier.height(4.dp))
             SheetActionRow(
                 icon = Icons.Rounded.UploadFile,
-                title = "Upload Files",
-                subtitle = "Select one or multiple photos, videos, or documents",
+                title = "Upload files",
+                subtitle = "Select photos, videos, or documents",
                 onClick = { onDismiss(); onUploadFiles() },
             )
             SheetActionRow(
                 icon = Icons.Rounded.DriveFolderUpload,
-                title = "Upload Entire Folder",
-                subtitle = "Preserves nested subfolders automatically",
+                title = "Upload entire folder",
+                subtitle = "Preserves nested subfolders",
                 onClick = { onDismiss(); onUploadFolder() },
             )
             SheetActionRow(
                 icon = Icons.Rounded.CreateNewFolder,
-                title = "New Folder",
-                subtitle = "Create a folder inside the current location",
+                title = "New folder",
+                subtitle = "Create a folder in this location",
                 onClick = { onDismiss(); onCreateFolder() },
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -408,9 +412,8 @@ private fun SheetActionRow(
     val c = LocalTelefilesColors.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = c.surfaceMuted,
-        border = BorderStroke(1.dp, c.border),
+        shape = RoundedCornerShape(18.dp),
+        color = c.surfacePill,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -418,17 +421,17 @@ private fun SheetActionRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = c.accentSoft,
+                shape = RoundedCornerShape(12.dp),
+                color = c.surface,
                 modifier = Modifier.size(40.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
                 }
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
                 Text(subtitle, fontSize = 12.sp, color = c.textMuted)
             }
         }
@@ -440,27 +443,35 @@ fun TransferProgressBanner(transfer: TransferProgress, modifier: Modifier = Modi
     val c = LocalTelefilesColors.current
     val animatedProgress by animateFloatAsState(
         targetValue = transfer.progress.coerceIn(0.04f, 1f),
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = tween(durationMillis = 220, easing = TelefilesMotion.SmoothOut),
         label = "transfer_progress",
     )
 
-    Card(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = c.surface),
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = c.surface,
+        shadowElevation = if (c.isDark) 0.dp else 8.dp,
         border = BorderStroke(1.dp, c.border),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (c.isDark) 2.dp else 6.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(transfer.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
-                Text("${(transfer.progress * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.accent)
+                Text(transfer.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text(
+                    text = "${(transfer.progress * 100).toInt()}%",
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.accent,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
             }
             Spacer(Modifier.height(2.dp))
             Text(
@@ -473,9 +484,9 @@ fun TransferProgressBanner(transfer: TransferProgress, modifier: Modifier = Modi
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = { animatedProgress },
-                modifier = Modifier.fillMaxWidth().height(6.dp),
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
                 color = c.accent,
-                trackColor = c.border,
+                trackColor = c.surfacePill,
             )
         }
     }

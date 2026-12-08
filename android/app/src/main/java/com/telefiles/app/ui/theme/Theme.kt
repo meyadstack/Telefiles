@@ -1,7 +1,7 @@
 package com.telefiles.app.ui.theme
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -30,106 +30,91 @@ enum class ThemeMode(val key: String, val label: String) {
     }
 }
 
-val TelefilesBlue = Color(0xFF0284C7)
-val TelefilesBlueDark = Color(0xFF0369A1)
-val TelefilesBlueLight = Color(0xFF38BDF8)
-val TelefilesBlueSoft = Color(0xFFE0F2FE)
+// Brand & semantic constants
+val TelefilesBlue = Color(0xFF2451EC)
+val TelefilesBlueLight = Color(0xFF4F7BFF)
 val DangerRed = Color(0xFFDC2626)
-val SuccessGreen = Color(0xFF059669)
-val Slate900 = Color(0xFF0F172A)
+val Slate900 = Color(0xFF111114)
+
+private val ThemeEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 @Immutable
 data class TelefilesPalette(
     val isDark: Boolean,
     val canvas: Color,
     val surface: Color,
+    val surfacePill: Color,
     val surfaceMuted: Color,
-    val surfaceSubtle: Color,
-    val topBar: Color,
-    val navBar: Color,
     val border: Color,
     val borderStrong: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color,
     val placeholder: Color,
+    val primaryButtonBg: Color,
+    val primaryButtonText: Color,
     val accent: Color,
     val accentSoft: Color,
-    val accentButton: Color,
-    val inputBg: Color,
+    val mintSoft: Color,
+    val mintBorder: Color,
+    val mintText: Color,
+    val success: Color,
     val danger: Color,
     val dangerSoft: Color,
     val dangerBorder: Color,
-    val success: Color,
-    val successSoft: Color,
-    val successBorder: Color,
-    val successText: Color,
-    val chipSelectedBg: Color,
-    val chipSelectedText: Color,
-    val heroStart: Color,
-    val heroEnd: Color,
+    val navActiveBg: Color,
 )
 
 private val LightTelefilesPalette = TelefilesPalette(
     isDark = false,
-    canvas = Color(0xFFF4F7FB),
+    canvas = Color(0xFFF4F4F6),
     surface = Color(0xFFFFFFFF),
-    surfaceMuted = Color(0xFFF8FAFC),
-    surfaceSubtle = Color(0xFFF1F5F9),
-    topBar = Color(0xFFFFFFFF),
-    navBar = Color(0xFFFFFFFF),
-    border = Color(0xFFE2E8F0),
-    borderStrong = Color(0xFFCBD5E1),
-    textPrimary = Color(0xFF0F172A),
-    textSecondary = Color(0xFF334155),
-    textMuted = Color(0xFF64748B),
-    placeholder = Color(0xFF94A3B8),
-    accent = Color(0xFF0284C7),
-    accentSoft = Color(0xFFE0F2FE),
-    accentButton = Color(0xFF0284C7),
-    inputBg = Color(0xFFFFFFFF),
+    surfacePill = Color(0xFFEFEFF2),
+    surfaceMuted = Color(0xFFF7F7F9),
+    border = Color(0x14111114),
+    borderStrong = Color(0x29111114),
+    textPrimary = Color(0xFF111114),
+    textSecondary = Color(0xFF4B4B52),
+    textMuted = Color(0xFF71717A),
+    placeholder = Color(0xFF8E8E93),
+    primaryButtonBg = Color(0xFF111114),
+    primaryButtonText = Color(0xFFFFFFFF),
+    accent = Color(0xFF2451EC),
+    accentSoft = Color(0xFFEBEFFF),
+    mintSoft = Color(0xFFE4F7BF),
+    mintBorder = Color(0xFFB5DF6E),
+    mintText = Color(0xFF1A5A1A),
+    success = Color(0xFF16A34A),
     danger = Color(0xFFDC2626),
-    dangerSoft = Color(0xFFFEF2F2),
-    dangerBorder = Color(0xFFFECACA),
-    success = Color(0xFF059669),
-    successSoft = Color(0xFFECFDF5),
-    successBorder = Color(0xFFA7F3D0),
-    successText = Color(0xFF065F46),
-    chipSelectedBg = Color(0xFFE0F2FE),
-    chipSelectedText = Color(0xFF0369A1),
-    heroStart = Color(0xFF0284C7),
-    heroEnd = Color(0xFF0369A1),
+    dangerSoft = Color(0xFFFEF0F0),
+    dangerBorder = Color(0xFFFACBCB),
+    navActiveBg = Color(0xFFEBEBEF),
 )
 
 private val DarkTelefilesPalette = TelefilesPalette(
     isDark = true,
-    canvas = Color(0xFF0B1120),
-    surface = Color(0xFF131C31),
-    surfaceMuted = Color(0xFF1A2540),
-    surfaceSubtle = Color(0xFF223052),
-    topBar = Color(0xFF0F172A),
-    navBar = Color(0xFF0F172A),
-    border = Color(0xFF24324D),
-    borderStrong = Color(0xFF354A70),
-    textPrimary = Color(0xFFF8FAFC),
-    textSecondary = Color(0xFFCBD5E1),
-    textMuted = Color(0xFF94A3B8),
-    placeholder = Color(0xFF64748B),
-    accent = Color(0xFF38BDF8),
-    accentSoft = Color(0xFF12304D),
-    accentButton = Color(0xFF0284C7),
-    inputBg = Color(0xFF172238),
+    canvas = Color(0xFF0A0A0C),
+    surface = Color(0xFF16161A),
+    surfacePill = Color(0xFF232329),
+    surfaceMuted = Color(0xFF1D1D22),
+    border = Color(0x16FFFFFF),
+    borderStrong = Color(0x2CFFFFFF),
+    textPrimary = Color(0xFFF5F5F7),
+    textSecondary = Color(0xFFB4B4BE),
+    textMuted = Color(0xFF85858F),
+    placeholder = Color(0xFF6B6B76),
+    primaryButtonBg = Color(0xFFF5F5F7),
+    primaryButtonText = Color(0xFF111114),
+    accent = Color(0xFF5A84FF),
+    accentSoft = Color(0xFF182446),
+    mintSoft = Color(0xFF172C1B),
+    mintBorder = Color(0xFF2B5934),
+    mintText = Color(0xFF86EFAC),
+    success = Color(0xFF4ADE80),
     danger = Color(0xFFF87171),
-    dangerSoft = Color(0xFF35171D),
-    dangerBorder = Color(0xFF7F1D1D),
-    success = Color(0xFF34D399),
-    successSoft = Color(0xFF0F2F28),
-    successBorder = Color(0xFF14532D),
-    successText = Color(0xFFA7F3D0),
-    chipSelectedBg = Color(0xFF12304D),
-    chipSelectedText = Color(0xFF38BDF8),
-    heroStart = Color(0xFF0C4A6E),
-    heroEnd = Color(0xFF075985),
+    dangerSoft = Color(0xFF2D1619),
+    dangerBorder = Color(0xFF5E2329),
+    navActiveBg = Color(0xFF26262E),
 )
 
 val LocalTelefilesColors = staticCompositionLocalOf { LightTelefilesPalette }
@@ -138,7 +123,7 @@ val LocalTelefilesColors = staticCompositionLocalOf { LightTelefilesPalette }
 private fun animColor(target: Color, label: String): Color {
     val color by animateColorAsState(
         targetValue = target,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 320, easing = ThemeEasing),
         label = label,
     )
     return color
@@ -149,62 +134,58 @@ private fun animatedPalette(target: TelefilesPalette): TelefilesPalette = Telefi
     isDark = target.isDark,
     canvas = animColor(target.canvas, "canvas"),
     surface = animColor(target.surface, "surface"),
+    surfacePill = animColor(target.surfacePill, "surfacePill"),
     surfaceMuted = animColor(target.surfaceMuted, "surfaceMuted"),
-    surfaceSubtle = animColor(target.surfaceSubtle, "surfaceSubtle"),
-    topBar = animColor(target.topBar, "topBar"),
-    navBar = animColor(target.navBar, "navBar"),
     border = animColor(target.border, "border"),
     borderStrong = animColor(target.borderStrong, "borderStrong"),
     textPrimary = animColor(target.textPrimary, "textPrimary"),
     textSecondary = animColor(target.textSecondary, "textSecondary"),
     textMuted = animColor(target.textMuted, "textMuted"),
     placeholder = animColor(target.placeholder, "placeholder"),
+    primaryButtonBg = animColor(target.primaryButtonBg, "primaryButtonBg"),
+    primaryButtonText = animColor(target.primaryButtonText, "primaryButtonText"),
     accent = animColor(target.accent, "accent"),
     accentSoft = animColor(target.accentSoft, "accentSoft"),
-    accentButton = animColor(target.accentButton, "accentButton"),
-    inputBg = animColor(target.inputBg, "inputBg"),
+    mintSoft = animColor(target.mintSoft, "mintSoft"),
+    mintBorder = animColor(target.mintBorder, "mintBorder"),
+    mintText = animColor(target.mintText, "mintText"),
+    success = animColor(target.success, "success"),
     danger = animColor(target.danger, "danger"),
     dangerSoft = animColor(target.dangerSoft, "dangerSoft"),
     dangerBorder = animColor(target.dangerBorder, "dangerBorder"),
-    success = animColor(target.success, "success"),
-    successSoft = animColor(target.successSoft, "successSoft"),
-    successBorder = animColor(target.successBorder, "successBorder"),
-    successText = animColor(target.successText, "successText"),
-    chipSelectedBg = animColor(target.chipSelectedBg, "chipSelectedBg"),
-    chipSelectedText = animColor(target.chipSelectedText, "chipSelectedText"),
-    heroStart = animColor(target.heroStart, "heroStart"),
-    heroEnd = animColor(target.heroEnd, "heroEnd"),
+    navActiveBg = animColor(target.navActiveBg, "navActiveBg"),
 )
 
 private fun buildTypography(palette: TelefilesPalette) = Typography(
-    headlineSmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = (-0.3).sp, color = palette.textPrimary),
-    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 20.sp, letterSpacing = (-0.2).sp, color = palette.textPrimary),
-    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = palette.textPrimary),
+    headlineSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp, color = palette.textPrimary),
+    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.2).sp, color = palette.textPrimary),
+    titleMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 22.sp, color = palette.textPrimary),
     bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp, color = palette.textPrimary),
     bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp, color = palette.textSecondary),
-    labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, color = palette.textMuted),
+    labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, color = palette.textMuted),
 )
 
 @Composable
-fun telefilesTextFieldColors(): TextFieldColors {
+fun telefilesTextFieldColors(containerColor: Color? = null): TextFieldColors {
     val c = LocalTelefilesColors.current
+    val bg = containerColor ?: c.surfacePill
     return OutlinedTextFieldDefaults.colors(
         focusedTextColor = c.textPrimary,
         unfocusedTextColor = c.textPrimary,
         disabledTextColor = c.textMuted,
-        cursorColor = c.accent,
-        focusedContainerColor = c.inputBg,
-        unfocusedContainerColor = c.inputBg,
+        cursorColor = c.textPrimary,
+        focusedContainerColor = bg,
+        unfocusedContainerColor = bg,
         disabledContainerColor = c.surfaceMuted,
-        focusedBorderColor = c.accent,
-        unfocusedBorderColor = c.borderStrong,
-        focusedLabelColor = c.accent,
+        focusedBorderColor = c.borderStrong,
+        unfocusedBorderColor = Color.Transparent,
+        focusedLabelColor = c.textPrimary,
         unfocusedLabelColor = c.textMuted,
         focusedPlaceholderColor = c.placeholder,
         unfocusedPlaceholderColor = c.placeholder,
-        focusedLeadingIconColor = c.accent,
+        focusedLeadingIconColor = c.textPrimary,
         unfocusedLeadingIconColor = c.textMuted,
-        focusedTrailingIconColor = c.textSecondary,
+        focusedTrailingIconColor = c.textPrimary,
         unfocusedTrailingIconColor = c.textMuted,
     )
 }
@@ -222,19 +203,19 @@ fun TelefilesTheme(
     val palette = animatedPalette(if (isDark) DarkTelefilesPalette else LightTelefilesPalette)
     val colorScheme = if (isDark) {
         darkColorScheme(
-            primary = palette.accentButton,
-            onPrimary = Color.White,
-            primaryContainer = palette.accentSoft,
-            onPrimaryContainer = palette.accent,
+            primary = palette.primaryButtonBg,
+            onPrimary = palette.primaryButtonText,
+            primaryContainer = palette.surfacePill,
+            onPrimaryContainer = palette.textPrimary,
             secondary = palette.textSecondary,
-            onSecondary = Color(0xFF0F172A),
-            secondaryContainer = palette.accentSoft,
-            onSecondaryContainer = palette.accent,
+            onSecondary = palette.canvas,
+            secondaryContainer = palette.surfacePill,
+            onSecondaryContainer = palette.textPrimary,
             background = palette.canvas,
             onBackground = palette.textPrimary,
             surface = palette.surface,
             onSurface = palette.textPrimary,
-            surfaceVariant = palette.surfaceMuted,
+            surfaceVariant = palette.surfacePill,
             onSurfaceVariant = palette.textMuted,
             outline = palette.border,
             outlineVariant = palette.border,
@@ -243,19 +224,19 @@ fun TelefilesTheme(
         )
     } else {
         lightColorScheme(
-            primary = palette.accentButton,
-            onPrimary = Color.White,
-            primaryContainer = palette.accentSoft,
-            onPrimaryContainer = palette.accent,
+            primary = palette.primaryButtonBg,
+            onPrimary = palette.primaryButtonText,
+            primaryContainer = palette.surfacePill,
+            onPrimaryContainer = palette.textPrimary,
             secondary = palette.textSecondary,
             onSecondary = Color.White,
-            secondaryContainer = palette.accentSoft,
-            onSecondaryContainer = palette.accent,
+            secondaryContainer = palette.surfacePill,
+            onSecondaryContainer = palette.textPrimary,
             background = palette.canvas,
             onBackground = palette.textPrimary,
             surface = palette.surface,
             onSurface = palette.textPrimary,
-            surfaceVariant = palette.surfaceMuted,
+            surfaceVariant = palette.surfacePill,
             onSurfaceVariant = palette.textMuted,
             outline = palette.border,
             outlineVariant = palette.border,

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -31,20 +32,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Phone
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,9 +57,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -72,8 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.telefiles.app.data.TdAuthState
 import com.telefiles.app.ui.theme.LocalTelefilesColors
-import com.telefiles.app.ui.theme.TelefilesBlue
-import com.telefiles.app.ui.theme.TelefilesBlueDark
 import com.telefiles.app.ui.theme.telefilesTextFieldColors
 
 @Composable
@@ -106,110 +98,131 @@ fun AuthScreen(
             .navigationBarsPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        // Brand Header + Theme toggle + Updates
+        // Brainly-style quiet top header with flat solid brand mark + circular controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(
-                            Brush.linearGradient(listOf(TelefilesBlue, TelefilesBlueDark)),
-                            RoundedCornerShape(13.dp),
-                        ),
-                    contentAlignment = Alignment.Center,
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = c.primaryButtonBg,
+                    modifier = Modifier.size(40.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = null,
+                            tint = c.primaryButtonText,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
                         text = "Telefiles",
-                        style = MaterialTheme.typography.headlineSmall,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = c.textPrimary,
                     )
                     Text(
-                        text = "Private Telegram Cloud Drive",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Private Telegram cloud drive",
+                        fontSize = 12.sp,
                         color = c.textMuted,
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onToggleTheme) {
-                    Icon(
-                        imageVector = if (c.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                        contentDescription = if (c.isDark) "Switch to Light mode" else "Switch to Dark mode",
-                        tint = c.textMuted,
-                    )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = onToggleTheme,
+                    shape = CircleShape,
+                    color = c.surface,
+                    shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                    border = BorderStroke(1.dp, c.border),
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (c.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = "Toggle theme",
+                            tint = c.textPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
-                TextButton(onClick = onCheckUpdates) {
-                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Updates", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.accent)
+                Surface(
+                    onClick = onCheckUpdates,
+                    shape = CircleShape,
+                    color = c.surface,
+                    shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                    border = BorderStroke(1.dp, c.border),
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = "Check updates",
+                            tint = c.textPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(28.dp))
 
-        Card(
+        // Brainly iOS-inspired elevated white onboarding card with borderless pill inputs & full-pill ink CTAs
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = c.surface),
+            shape = RoundedCornerShape(24.dp),
+            color = c.surface,
+            shadowElevation = if (c.isDark) 0.dp else 3.dp,
             border = BorderStroke(1.dp, c.border),
-            elevation = CardDefaults.cardElevation(defaultElevation = if (c.isDark) 0.dp else 2.dp),
         ) {
-            Column(modifier = Modifier.padding(22.dp)) {
+            Column(modifier = Modifier.padding(24.dp)) {
                 AnimatedContent(
                     targetState = state.authState,
                     transitionSpec = {
-                        (slideInHorizontally(tween(240)) { it / 4 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(200)) { -it / 4 } + fadeOut(tween(180)))
+                        (slideInHorizontally(tween(280, easing = TelefilesMotion.SmoothOut)) { it / 5 } + fadeIn(tween(240))) togetherWith
+                            (slideOutHorizontally(tween(220)) { -it / 5 } + fadeOut(tween(180)))
                     },
                     label = "td_auth_step",
                 ) { authStep ->
                     when (authStep) {
                         is TdAuthState.WaitCode -> {
                             Column {
-                                Text("Enter Telegram Code", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
+                                Text("Enter Telegram code", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = if (authStep.phoneHint.isNotBlank())
-                                        "Enter the 5-digit login code sent to your Telegram app for ${authStep.phoneHint}."
+                                        "Enter the 5-digit code sent to your Telegram app for ${authStep.phoneHint}"
                                     else
-                                        "Enter the 5-digit login code sent to your Telegram app.",
+                                        "Enter the 5-digit code sent to your Telegram app",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = c.textMuted,
                                 )
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(20.dp))
                                 OutlinedTextField(
                                     value = code,
                                     onValueChange = { code = it },
-                                    label = { Text("Verification code") },
                                     placeholder = { Text("12345") },
                                     leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
                                     singleLine = true,
                                     textStyle = TextStyle(
-                                        fontSize = 19.sp,
+                                        fontSize = 18.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         letterSpacing = 4.sp,
                                         color = c.textPrimary,
+                                        fontFeatureSettings = "tnum",
                                     ),
                                     colors = fieldColors,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -217,16 +230,19 @@ fun AuthScreen(
                                 Button(
                                     onClick = { onSubmitCode(code) },
                                     enabled = !state.authLoading && code.isNotBlank(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
-                                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = c.primaryButtonBg,
+                                        contentColor = c.primaryButtonText,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                 ) {
                                     if (state.authLoading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = c.primaryButtonText, strokeWidth = 2.dp)
                                         Spacer(Modifier.width(10.dp))
-                                        Text("Verifying...")
+                                        Text("Verifying")
                                     } else {
-                                        Text("Verify & Open Drive", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                        Text("Verify and open drive", fontWeight = FontWeight.Medium, fontSize = 15.sp)
                                     }
                                 }
                             }
@@ -234,24 +250,23 @@ fun AuthScreen(
 
                         is TdAuthState.WaitPassword -> {
                             Column {
-                                Text("Two-Step Verification", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
+                                Text("Two-step verification", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = buildString {
-                                        append("Enter your Telegram cloud password to unlock your account.")
+                                        append("Enter your Telegram cloud password")
                                         if (!authStep.passwordHint.isNullOrBlank()) {
-                                            append("\nHint: ${authStep.passwordHint}")
+                                            append(" · Hint: ${authStep.passwordHint}")
                                         }
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = c.textMuted,
                                 )
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(20.dp))
                                 OutlinedTextField(
                                     value = password,
                                     onValueChange = { password = it },
-                                    label = { Text("Cloud password") },
-                                    placeholder = { Text("Enter your password") },
+                                    placeholder = { Text("Cloud password") },
                                     leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
                                     trailingIcon = {
                                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -265,21 +280,24 @@ fun AuthScreen(
                                     textStyle = TextStyle(fontSize = 15.sp, color = c.textPrimary),
                                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                                     colors = fieldColors,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Spacer(Modifier.height(16.dp))
                                 Button(
                                     onClick = { onSubmitPassword(password) },
                                     enabled = !state.authLoading && password.isNotEmpty(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
-                                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = c.primaryButtonBg,
+                                        contentColor = c.primaryButtonText,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                 ) {
                                     if (state.authLoading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = c.primaryButtonText, strokeWidth = 2.dp)
                                     } else {
-                                        Text("Unlock & Open Drive", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                        Text("Continue", fontWeight = FontWeight.Medium, fontSize = 15.sp)
                                     }
                                 }
                             }
@@ -290,18 +308,17 @@ fun AuthScreen(
                                 Text("Sign in with Telegram", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    "Connects directly to Telegram with zero external server. Your files stay private inside your own Telefiles Cloud channel.",
+                                    "Connects directly to your own Telegram account with no external server",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = c.textMuted,
                                 )
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(20.dp))
 
-                                // Telegram API Credentials card (visible text so you always see what you're typing)
                                 if (state.creds != null && !showCredsForm) {
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = c.successSoft,
-                                        border = BorderStroke(1.dp, c.successBorder),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = c.mintSoft,
+                                        border = BorderStroke(1.dp, c.mintBorder),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Row(
@@ -313,77 +330,58 @@ fun AuthScreen(
                                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = c.success, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(8.dp))
                                                 Text(
-                                                    "Telegram API connected (${state.creds.apiId.toString().take(4)}••)",
+                                                    "API connected (${state.creds.apiId.toString().take(4)}••)",
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = c.successText,
+                                                    color = c.mintText,
                                                 )
                                             }
                                             TextButton(onClick = { showCredsForm = true }) {
-                                                Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.accent)
+                                                Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                                             }
                                         }
                                     }
                                 } else {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = c.surfaceMuted,
-                                        border = BorderStroke(1.dp, c.border),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(modifier = Modifier.padding(14.dp)) {
-                                            Text(
-                                                "Telegram API Credentials (One-time setup)",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = c.textPrimary,
-                                            )
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                "Create an app at my.telegram.org/apps to get your API ID & API Hash.",
-                                                fontSize = 12.sp,
-                                                color = c.textMuted,
-                                            )
-                                            Spacer(Modifier.height(12.dp))
-                                            OutlinedTextField(
-                                                value = apiIdInput,
-                                                onValueChange = { apiIdInput = it },
-                                                label = { Text("API ID") },
-                                                placeholder = { Text("e.g. 24159821") },
-                                                singleLine = true,
-                                                textStyle = TextStyle(fontSize = 15.sp, color = c.textPrimary),
-                                                colors = fieldColors,
-                                                shape = RoundedCornerShape(10.dp),
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                            Spacer(Modifier.height(10.dp))
-                                            OutlinedTextField(
-                                                value = apiHashInput,
-                                                onValueChange = { apiHashInput = it },
-                                                label = { Text("API Hash") },
-                                                placeholder = { Text("32-character hex hash") },
-                                                singleLine = true,
-                                                textStyle = TextStyle(fontSize = 14.sp, color = c.textPrimary),
-                                                colors = fieldColors,
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                            Spacer(Modifier.height(12.dp))
-                                            Button(
-                                                onClick = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            "Telegram API credentials (one-time setup at my.telegram.org/apps)",
+                                            fontSize = 12.sp,
+                                            color = c.textMuted,
+                                        )
+                                        OutlinedTextField(
+                                            value = apiIdInput,
+                                            onValueChange = { apiIdInput = it },
+                                            placeholder = { Text("API ID · e.g. 24159821") },
+                                            singleLine = true,
+                                            textStyle = TextStyle(fontSize = 15.sp, color = c.textPrimary, fontFeatureSettings = "tnum"),
+                                            colors = fieldColors,
+                                            shape = RoundedCornerShape(999.dp),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        OutlinedTextField(
+                                            value = apiHashInput,
+                                            onValueChange = { apiHashInput = it },
+                                            placeholder = { Text("API Hash · 32 characters") },
+                                            singleLine = true,
+                                            textStyle = TextStyle(fontSize = 14.sp, color = c.textPrimary),
+                                            colors = fieldColors,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Surface(
+                                            onClick = {
+                                                if (apiIdInput.isNotBlank() && apiHashInput.isNotBlank()) {
                                                     onSaveCredentials(apiIdInput, apiHashInput)
                                                     showCredsForm = false
-                                                },
-                                                enabled = apiIdInput.isNotBlank() && apiHashInput.isNotBlank(),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = if (c.isDark) c.accentButton else Color(0xFF0F172A),
-                                                    contentColor = Color.White,
-                                                ),
-                                                modifier = Modifier.fillMaxWidth().height(44.dp),
-                                                shape = RoundedCornerShape(10.dp),
-                                            ) {
-                                                Text("Save API Credentials", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = c.surfacePill,
+                                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("Save API credentials", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
                                             }
                                         }
                                     }
@@ -393,37 +391,33 @@ fun AuthScreen(
                                 OutlinedTextField(
                                     value = phone,
                                     onValueChange = { phone = it },
-                                    label = { Text("Telegram phone number") },
-                                    placeholder = { Text("+880 1712 345678") },
+                                    placeholder = { Text("Phone number · e.g. +8801712345678") },
                                     leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
                                     singleLine = true,
-                                    textStyle = TextStyle(fontSize = 16.sp, color = c.textPrimary),
+                                    textStyle = TextStyle(fontSize = 16.sp, color = c.textPrimary, fontFeatureSettings = "tnum"),
                                     colors = fieldColors,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                     modifier = Modifier.fillMaxWidth(),
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "Include country code (e.g. +880, +1, +91, +44).",
-                                    fontSize = 11.sp,
-                                    color = c.textMuted,
                                 )
                                 Spacer(Modifier.height(16.dp))
 
                                 Button(
                                     onClick = { onSendPhone(phone) },
                                     enabled = !state.authLoading && phone.isNotBlank() && state.creds != null,
-                                    colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
-                                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = c.primaryButtonBg,
+                                        contentColor = c.primaryButtonText,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                 ) {
                                     if (state.authLoading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = c.primaryButtonText, strokeWidth = 2.dp)
                                         Spacer(Modifier.width(10.dp))
-                                        Text("Sending code...")
+                                        Text("Sending code")
                                     } else {
-                                        Text("Continue", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                        Text("Continue", fontWeight = FontWeight.Medium, fontSize = 15.sp)
                                         Spacer(Modifier.width(6.dp))
                                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
                                     }
@@ -436,7 +430,7 @@ fun AuthScreen(
                 if (!state.authError.isNullOrBlank()) {
                     Spacer(Modifier.height(14.dp))
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = c.dangerSoft,
                         border = BorderStroke(1.dp, c.dangerBorder),
                         modifier = Modifier.fillMaxWidth(),
@@ -452,45 +446,11 @@ fun AuthScreen(
             }
         }
 
-        Spacer(Modifier.height(18.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            FeaturePill(
-                icon = Icons.Rounded.CloudDone,
-                label = "Up to 2 GB / file (4 GB Premium)",
-                modifier = Modifier.weight(1f),
-            )
-            FeaturePill(
-                icon = Icons.Rounded.Shield,
-                label = "Direct to Telegram · Zero server",
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun FeaturePill(
-    icon: ImageVector,
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    val c = LocalTelefilesColors.current
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = c.surface,
-        border = BorderStroke(1.dp, c.border),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(label, fontSize = 11.sp, color = c.textMuted, lineHeight = 14.sp)
-        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Up to 2 GB per file (4 GB Premium) · Stored directly in Telegram",
+            fontSize = 12.sp,
+            color = c.textMuted,
+        )
     }
 }

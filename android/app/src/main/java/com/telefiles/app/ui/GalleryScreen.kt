@@ -1,6 +1,8 @@
 package com.telefiles.app.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Download
@@ -33,11 +35,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,7 +104,9 @@ fun GalleryScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(c.canvas)) {
-        BreadcrumbRow(breadcrumbs = state.breadcrumbs, onNavigate = onNavigateFolder)
+        if (state.breadcrumbs.size > 1) {
+            BreadcrumbRow(breadcrumbs = state.breadcrumbs, onNavigate = onNavigateFolder)
+        }
 
         AnimatedContent(
             targetState = snapshot,
@@ -126,7 +127,6 @@ fun GalleryScreen(
                     else -> page.media
                 }
             }
-            // Group chronologically sorted media by Date header ("Today", "Yesterday", "Mar 22, 2026", ...)
             val dateSections = remember(filteredMedia) {
                 val grouped = LinkedHashMap<String, MutableList<FileItem>>()
                 for (item in filteredMedia) {
@@ -138,117 +138,132 @@ fun GalleryScreen(
 
             if (page.syncing && page.subfolders.isEmpty() && page.media.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = c.accent)
+                    CircularProgressIndicator(color = c.textPrimary, strokeWidth = 2.dp)
                 }
             } else if (page.subfolders.isEmpty() && page.media.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(32.dp),
+                        .navigationBarsPadding()
+                        .padding(start = 32.dp, end = 32.dp, bottom = 120.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = c.surface,
+                        shadowElevation = if (c.isDark) 0.dp else 2.dp,
                         border = BorderStroke(1.dp, c.border),
-                        modifier = Modifier.size(72.dp),
+                        modifier = Modifier.size(64.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Collections, contentDescription = null, tint = c.accent, modifier = Modifier.size(34.dp))
+                            Icon(Icons.Rounded.Collections, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(28.dp))
                         }
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "No photos or videos in ${page.folderName}",
+                        "No media in ${page.folderName}",
                         style = MaterialTheme.typography.titleMedium,
                         color = c.textPrimary,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        "Create folders for albums or upload photos & videos here.",
+                        "Create a folder album or upload photos and videos here",
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.textMuted,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(20.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(
                             onClick = onNewFolder,
                             border = BorderStroke(1.dp, c.borderStrong),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.height(44.dp),
                         ) {
-                            Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("New Folder", color = c.textPrimary)
+                            Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("New folder", color = c.textPrimary, fontWeight = FontWeight.Medium)
                         }
                         Button(
                             onClick = onUploadClick,
-                            colors = ButtonDefaults.buttonColors(containerColor = c.accentButton, contentColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = c.primaryButtonBg,
+                                contentColor = c.primaryButtonText,
+                            ),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.height(44.dp),
                         ) {
                             Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Upload Media")
+                            Spacer(Modifier.width(8.dp))
+                            Text("Upload media", fontWeight = FontWeight.Medium)
                         }
                     }
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 156.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Unbacked-up device pictures prompt card at Gallery root
+                    // Brainly-style elevated summary banner for unbacked-up device pictures
                     if (page.folderId == null && unbackedUpTotal > 0) {
                         item(key = "unbacked_banner") {
-                            Card(
+                            Surface(
                                 onClick = onReviewBackupFolders,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = c.surface),
-                                border = BorderStroke(1.dp, c.accent.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(22.dp),
+                                color = c.surface,
+                                shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                                border = BorderStroke(1.dp, c.border),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(11.dp),
-                                        color = c.accentSoft,
-                                        modifier = Modifier.size(40.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
-                                        }
-                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(c.accent),
+                                    )
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "${formatCount(unbackedUpTotal, "picture")} not backed up",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = c.textPrimary,
+                                            style = TextStyle(
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = c.textPrimary,
+                                                fontFeatureSettings = "tnum",
+                                            ),
                                         )
+                                        Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = "Across ${formatCount(unbackedUpFolderCount, "device folder")} · Tap to approve",
-                                            fontSize = 11.sp,
-                                            color = c.textMuted,
+                                            text = "${formatCount(unbackedUpFolderCount, "device folder")} ready to approve",
+                                            style = TextStyle(
+                                                fontSize = 12.sp,
+                                                color = c.textMuted,
+                                                fontFeatureSettings = "tnum",
+                                            ),
                                         )
                                     }
+                                    Spacer(Modifier.width(8.dp))
                                     Surface(
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = c.accentSoft,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = c.surfacePill,
                                     ) {
                                         Text(
                                             text = "Review",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = c.accent,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = c.textPrimary,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                         )
                                     }
                                 }
@@ -256,26 +271,30 @@ fun GalleryScreen(
                         }
                     }
 
-                    item(key = "gallery_header") {
-                        Column {
-                            Text("${page.folderName} Gallery", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "${formatCount(page.subfolders.size, "folder album")} · ${formatCount(page.media.size, "media item")} · Sorted by date",
-                                fontSize = 12.sp,
-                                color = c.textMuted,
-                            )
-                        }
-                    }
-
                     if (page.subfolders.isNotEmpty()) {
                         item(key = "albums_label") {
-                            Text(
-                                text = "Folder Albums (${page.subfolders.size})",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = c.textMuted,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Albums",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = c.textPrimary,
+                                )
+                                Text(
+                                    text = formatCount(page.subfolders.size, "folder"),
+                                    style = TextStyle(
+                                        fontSize = 12.sp,
+                                        color = c.textMuted,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                )
+                            }
                         }
                         val albumRows = page.subfolders.chunked(2)
                         items(albumRows.size, key = { idx -> "album_row_${albumRows[idx].joinToString("_") { it.id }}" }) { rowIdx ->
@@ -284,7 +303,7 @@ fun GalleryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .animateItem(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 rowAlbums.forEach { album ->
                                     FolderAlbumCard(
@@ -301,33 +320,26 @@ fun GalleryScreen(
 
                     if (page.media.isNotEmpty()) {
                         item(key = "filter_chips") {
-                            val chipColors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = c.chipSelectedBg,
-                                selectedLabelColor = c.chipSelectedText,
-                                containerColor = c.surface,
-                                labelColor = c.textSecondary,
-                            )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = if (page.subfolders.isNotEmpty()) 4.dp else 0.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                FilterChip(
+                                PillFilterButton(
+                                    label = "All · ${page.media.size}",
                                     selected = filter == "all",
                                     onClick = { filter = "all" },
-                                    label = { Text("All (${page.media.size})", fontSize = 12.sp) },
-                                    colors = chipColors,
                                 )
-                                FilterChip(
+                                PillFilterButton(
+                                    label = "Photos · $photoCount",
                                     selected = filter == "image",
                                     onClick = { filter = "image" },
-                                    label = { Text("Photos ($photoCount)", fontSize = 12.sp) },
-                                    colors = chipColors,
                                 )
-                                FilterChip(
+                                PillFilterButton(
+                                    label = "Videos · $videoCount",
                                     selected = filter == "video",
                                     onClick = { filter = "video" },
-                                    label = { Text("Videos ($videoCount)", fontSize = 12.sp) },
-                                    colors = chipColors,
                                 )
                             }
                         }
@@ -339,20 +351,23 @@ fun GalleryScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .animateItem()
-                                        .padding(top = 4.dp),
+                                        .padding(top = 6.dp, start = 4.dp, end = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = dateLabel,
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = c.textPrimary,
                                     )
                                     Text(
                                         text = formatCount(sectionItems.size, "item"),
-                                        fontSize = 11.sp,
-                                        color = c.textMuted,
+                                        style = TextStyle(
+                                            fontSize = 12.sp,
+                                            color = c.textMuted,
+                                            fontFeatureSettings = "tnum",
+                                        ),
                                     )
                                 }
                             }
@@ -391,6 +406,43 @@ fun GalleryScreen(
 }
 
 @Composable
+private fun PillFilterButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    val bg by animateColorAsState(
+        targetValue = if (selected) c.primaryButtonBg else c.surface,
+        animationSpec = tween(200, easing = TelefilesMotion.SmoothOut),
+        label = "chip_bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) c.primaryButtonText else c.textSecondary,
+        animationSpec = tween(200, easing = TelefilesMotion.SmoothOut),
+        label = "chip_fg",
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        shadowElevation = if (!selected && !c.isDark) 1.dp else 0.dp,
+        border = if (selected) null else BorderStroke(1.dp, c.border),
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = fg,
+                fontFeatureSettings = "tnum",
+            ),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
 private fun FolderAlbumCard(
     album: GalleryFolderSummary,
     tdlib: TdLibManager,
@@ -401,24 +453,27 @@ private fun FolderAlbumCard(
     val covers = album.previewFiles
     val interactionSource = remember { MutableInteractionSource() }
 
-    Card(
+    // Nested radius math: 22dp outer card - 8dp inset padding = 14dp inner mosaic radius
+    Surface(
         modifier = modifier
-            .pressScale(interactionSource, pressedScale = 0.96f)
+            .pressScale(interactionSource, pressedScale = 0.98f)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = c.surface),
+        shape = RoundedCornerShape(22.dp),
+        color = c.surface,
+        shadowElevation = if (c.isDark) 0.dp else 2.dp,
         border = BorderStroke(1.dp, c.border),
     ) {
-        Column {
+        Column(modifier = Modifier.padding(8.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.42f)
-                    .background(c.surfaceMuted),
+                    .aspectRatio(1.32f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.surfacePill),
             ) {
                 when (covers.size) {
                     0 -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = c.borderStrong, modifier = Modifier.size(34.dp))
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(30.dp))
                     }
                     1 -> CoverSlot(covers[0], tdlib, Modifier.fillMaxSize())
                     2 -> Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -445,32 +500,43 @@ private fun FolderAlbumCard(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(7.dp),
-                    color = Slate900.copy(alpha = 0.8f),
+                    shape = RoundedCornerShape(999.dp),
+                    color = Slate900.copy(alpha = 0.78f),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp),
                 ) {
                     Text(
-                        text = formatCount(album.mediaCount, "item"),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        text = "${album.mediaCount}",
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
             }
 
-            Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
                 Text(
                     text = album.name,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = c.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(formatBytes(album.totalBytes), fontSize = 11.sp, color = c.textMuted)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = formatBytes(album.totalBytes),
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        color = c.textMuted,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
             }
         }
     }
@@ -501,9 +567,9 @@ private fun MediaTile(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .pressScale(interactionSource, pressedScale = 0.94f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(c.surfaceMuted)
+            .pressScale(interactionSource, pressedScale = 0.96f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(c.surfacePill)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
     ) {
         if (file.mediaKind == "image") {
@@ -515,7 +581,7 @@ private fun MediaTile(
                     .background(Slate900),
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.22f), modifier = Modifier.size(38.dp)) {
+                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.22f), modifier = Modifier.size(36.dp)) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White)
                     }
@@ -526,13 +592,13 @@ private fun MediaTile(
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(5.dp),
+                .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Surface(
                 onClick = onShare,
                 shape = CircleShape,
-                color = Slate900.copy(alpha = 0.72f),
+                color = Slate900.copy(alpha = 0.68f),
                 modifier = Modifier.size(26.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -542,7 +608,7 @@ private fun MediaTile(
             Surface(
                 onClick = onDownload,
                 shape = CircleShape,
-                color = Slate900.copy(alpha = 0.72f),
+                color = Slate900.copy(alpha = 0.68f),
                 modifier = Modifier.size(26.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {

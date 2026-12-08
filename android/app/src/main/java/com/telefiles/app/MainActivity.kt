@@ -16,13 +16,12 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,15 +30,25 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -51,21 +60,12 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -76,10 +76,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +89,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
+import com.telefiles.app.data.formatBytes
+import com.telefiles.app.data.formatCount
 import com.telefiles.app.ui.AuthScreen
 import com.telefiles.app.ui.ConfirmDeleteDialog
 import com.telefiles.app.ui.DeleteFileDialog
@@ -104,10 +107,9 @@ import com.telefiles.app.ui.TelefilesViewModel
 import com.telefiles.app.ui.TransferProgressBanner
 import com.telefiles.app.ui.UpdatesQuickDialog
 import com.telefiles.app.ui.UploadActionsSheet
+import com.telefiles.app.ui.pressScale
 import com.telefiles.app.ui.tabTransitionSpec
 import com.telefiles.app.ui.theme.LocalTelefilesColors
-import com.telefiles.app.ui.theme.TelefilesBlue
-import com.telefiles.app.ui.theme.TelefilesBlueDark
 import com.telefiles.app.ui.theme.TelefilesTheme
 
 private sealed interface ActiveDialog {
@@ -150,7 +152,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TelefilesApp(
     vm: TelefilesViewModel,
@@ -270,8 +271,7 @@ fun TelefilesApp(
         }
     }
 
-    // Hierarchical Android Back button handling:
-    // 1) Clear active search -> 2) Go up to parent folder -> 3) Return to Files tab -> 4) Exit app at Files root
+    // Hierarchical Android Back button handling
     val canNavigateBackInApp = state.user != null && (
         state.searchQuery.isNotEmpty() ||
             state.currentFolderId != null ||
@@ -352,266 +352,255 @@ fun TelefilesApp(
             0f
         }
 
-        Scaffold(
-            containerColor = c.canvas,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                Column {
-                    TopAppBar(
-                        title = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                AnimatedContent(
-                                    targetState = insideFolder,
-                                    transitionSpec = {
-                                        (fadeIn(tween(240)) + scaleIn(initialScale = 0.85f, animationSpec = tween(240))) togetherWith
-                                            (fadeOut(tween(180)) + scaleOut(targetScale = 0.85f, animationSpec = tween(180)))
-                                    },
-                                    label = "topbar_leading",
-                                ) { showBack ->
-                                    if (showBack) {
-                                        IconButton(
-                                            onClick = { vm.navigateUp() },
-                                            modifier = Modifier.size(36.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = "Back to parent folder",
-                                                tint = c.textPrimary,
-                                            )
-                                        }
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .background(
-                                                    Brush.linearGradient(listOf(TelefilesBlue, TelefilesBlueDark)),
-                                                    RoundedCornerShape(10.dp),
-                                                ),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(17.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    val titleText = when {
-                                        insideFolder -> currentFolderTitle
-                                        state.activeTab == MainTab.FILES -> "Telefiles"
-                                        state.activeTab == MainTab.GALLERY -> "Gallery"
-                                        else -> "Settings"
-                                    }
-                                    AnimatedContent(
-                                        targetState = titleText,
-                                        transitionSpec = {
-                                            fadeIn(tween(240, easing = TelefilesMotion.SmoothOut)) togetherWith
-                                                fadeOut(tween(160))
-                                        },
-                                        label = "topbar_title",
-                                    ) { shownTitle ->
-                                        Text(
-                                            text = shownTitle,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = c.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(c.canvas),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Clean canvas-blended Brainly-style header with circular action buttons
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        AnimatedContent(
+                            targetState = insideFolder,
+                            transitionSpec = {
+                                (fadeIn(tween(220, easing = TelefilesMotion.SmoothOut)) + scaleIn(initialScale = 0.88f, animationSpec = tween(220, easing = TelefilesMotion.SmoothOut))) togetherWith
+                                    (fadeOut(tween(160)) + scaleOut(targetScale = 0.88f, animationSpec = tween(160)))
+                            },
+                            label = "header_leading",
+                        ) { showBack ->
+                            if (showBack) {
+                                CircularHeaderButton(
+                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    onClick = { vm.navigateUp() },
+                                )
+                            } else {
+                                // Flat solid ink mark (no gradient tile!)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = c.primaryButtonBg,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = null,
+                                            tint = c.primaryButtonText,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
-                                    Text(
-                                        text = "${user.firstName} · ${user.storageChannelTitle}",
-                                        fontSize = 11.sp,
-                                        color = c.textMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
                                 }
                             }
-                        },
-                        actions = {
-                            IconButton(onClick = { vm.toggleLightDark(isDark) }) {
-                                AnimatedContent(
-                                    targetState = isDark,
-                                    transitionSpec = {
-                                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.7f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow))) togetherWith
-                                            (fadeOut(tween(180)) + scaleOut(targetScale = 0.7f, animationSpec = tween(180)))
-                                    },
-                                    label = "theme_icon",
-                                ) { darkNow ->
-                                    Icon(
-                                        imageVector = if (darkNow) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                        contentDescription = if (darkNow) "Switch to Light Mode" else "Switch to Dark Mode",
-                                        tint = c.textMuted,
-                                    )
-                                }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            val titleText = when {
+                                insideFolder -> currentFolderTitle
+                                state.activeTab == MainTab.FILES -> "Telefiles"
+                                state.activeTab == MainTab.GALLERY -> "Gallery"
+                                else -> "Settings"
                             }
-                            IconButton(onClick = vm::syncFromTelegram) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Sync from Telegram",
-                                    tint = c.accent,
-                                    modifier = Modifier.graphicsLayer { rotationZ = syncRotation },
+                            AnimatedContent(
+                                targetState = titleText,
+                                transitionSpec = {
+                                    fadeIn(tween(220, easing = TelefilesMotion.SmoothOut)) togetherWith
+                                        fadeOut(tween(150))
+                                },
+                                label = "header_title",
+                            ) { shownTitle ->
+                                Text(
+                                    text = shownTitle,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.3).sp,
+                                    color = c.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            Text(
+                                text = "${formatBytes(state.stats.totalBytes)} · ${formatCount(state.stats.totalFiles, "file")}",
+                                style = TextStyle(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = c.textMuted,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularHeaderButton(
+                            icon = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = if (isDark) "Switch to Light mode" else "Switch to Dark mode",
+                            onClick = { vm.toggleLightDark(isDark) },
+                        )
+                        CircularHeaderButton(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = "Sync from Telegram",
+                            iconRotation = syncRotation,
+                            onClick = vm::syncFromTelegram,
+                        )
+                    }
+                }
+
+                // Main tab content area (scrolls smoothly behind the floating capsule tab bar!)
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    AnimatedContent(
+                        targetState = state.activeTab,
+                        transitionSpec = {
+                            tabTransitionSpec(forward = targetState.ordinal >= initialState.ordinal)
                         },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = c.topBar,
-                            titleContentColor = c.textPrimary,
-                        ),
-                    )
-                    HorizontalDivider(color = c.border, thickness = 1.dp)
-                }
-            },
-            bottomBar = {
-                Column {
-                    HorizontalDivider(color = c.border, thickness = 1.dp)
-                    NavigationBar(containerColor = c.navBar, tonalElevation = 0.dp) {
-                        val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = c.accent,
-                            selectedTextColor = c.accent,
-                            indicatorColor = c.accentSoft,
-                            unselectedIconColor = c.textMuted,
-                            unselectedTextColor = c.textMuted,
-                        )
-                        NavigationBarItem(
-                            selected = state.activeTab == MainTab.FILES,
-                            onClick = { vm.selectTab(MainTab.FILES) },
-                            icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                            label = { Text("Files", fontWeight = FontWeight.Medium) },
-                            colors = navColors,
-                        )
-                        NavigationBarItem(
-                            selected = state.activeTab == MainTab.GALLERY,
-                            onClick = { vm.selectTab(MainTab.GALLERY) },
-                            icon = { Icon(Icons.Rounded.Collections, contentDescription = null) },
-                            label = { Text("Gallery", fontWeight = FontWeight.Medium) },
-                            colors = navColors,
-                        )
-                        NavigationBarItem(
-                            selected = state.activeTab == MainTab.SETTINGS,
-                            onClick = { vm.selectTab(MainTab.SETTINGS) },
-                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                            label = { Text("Settings", fontWeight = FontWeight.Medium) },
-                            colors = navColors,
-                        )
-                    }
-                }
-            },
-            floatingActionButton = {
-                AnimatedVisibility(
-                    visible = state.activeTab != MainTab.SETTINGS,
-                    enter = scaleIn(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ) + fadeIn(tween(240)),
-                    exit = scaleOut(tween(200)) + fadeOut(tween(180)),
-                ) {
-                    FloatingActionButton(
-                        onClick = { showUploadSheet = true },
-                        containerColor = c.accentButton,
-                        contentColor = Color.White,
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Upload or create folder")
-                    }
-                }
-            },
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                AnimatedContent(
-                    targetState = state.activeTab,
-                    transitionSpec = {
-                        tabTransitionSpec(forward = targetState.ordinal >= initialState.ordinal)
-                    },
-                    label = "main_tab",
-                ) { tab ->
-                    when (tab) {
-                        MainTab.FILES -> DriveScreen(
-                            state = state,
-                            tdlib = vm.tdlib,
-                            onNavigateFolder = { vm.navigateToFolder(it) },
-                            onOpenFolderGallery = { vm.navigateToFolder(it, MainTab.GALLERY) },
-                            onSearchChange = vm::updateSearch,
-                            onPreviewFile = { file, list -> previewPair = file to list },
-                            onDownloadFile = {
-                                ensureNotificationPermission()
-                                vm.downloadFile(it)
-                            },
-                            onShareFile = vm::shareFile,
-                            onRenameFolder = { activeDialog = ActiveDialog.RenameFolder(it) },
-                            onMoveFolder = { activeDialog = ActiveDialog.MoveFolder(it) },
-                            onDeleteFolder = { activeDialog = ActiveDialog.DeleteFolder(it) },
-                            onRenameFile = { activeDialog = ActiveDialog.RenameFile(it) },
-                            onMoveFile = { activeDialog = ActiveDialog.MoveFile(it) },
-                            onDeleteFile = { activeDialog = ActiveDialog.DeleteFile(it) },
-                            onUploadClick = { filePicker.launch(arrayOf("*/*")) },
-                            onUploadFolderClick = { folderPicker.launch(null) },
-                        )
+                        label = "main_tab",
+                    ) { tab ->
+                        when (tab) {
+                            MainTab.FILES -> DriveScreen(
+                                state = state,
+                                tdlib = vm.tdlib,
+                                onNavigateFolder = { vm.navigateToFolder(it) },
+                                onOpenFolderGallery = { vm.navigateToFolder(it, MainTab.GALLERY) },
+                                onSearchChange = vm::updateSearch,
+                                onPreviewFile = { file, list -> previewPair = file to list },
+                                onDownloadFile = {
+                                    ensureNotificationPermission()
+                                    vm.downloadFile(it)
+                                },
+                                onShareFile = vm::shareFile,
+                                onRenameFolder = { activeDialog = ActiveDialog.RenameFolder(it) },
+                                onMoveFolder = { activeDialog = ActiveDialog.MoveFolder(it) },
+                                onDeleteFolder = { activeDialog = ActiveDialog.DeleteFolder(it) },
+                                onRenameFile = { activeDialog = ActiveDialog.RenameFile(it) },
+                                onMoveFile = { activeDialog = ActiveDialog.MoveFile(it) },
+                                onDeleteFile = { activeDialog = ActiveDialog.DeleteFile(it) },
+                                onUploadClick = { filePicker.launch(arrayOf("*/*")) },
+                                onUploadFolderClick = { folderPicker.launch(null) },
+                            )
 
-                        MainTab.GALLERY -> GalleryScreen(
-                            state = state,
-                            tdlib = vm.tdlib,
-                            onNavigateFolder = { vm.navigateToFolder(it) },
-                            onOpenLightbox = { file, list -> previewPair = file to list },
-                            onDownloadFile = {
-                                ensureNotificationPermission()
-                                vm.downloadFile(it)
-                            },
-                            onShareFile = vm::shareFile,
-                            onNewFolder = { activeDialog = ActiveDialog.CreateFolder },
-                            onUploadClick = { filePicker.launch(arrayOf("image/*", "video/*")) },
-                            onReviewBackupFolders = {
-                                vm.selectTab(MainTab.SETTINGS)
-                                requestDeviceFolderScan()
-                            },
-                        )
+                            MainTab.GALLERY -> GalleryScreen(
+                                state = state,
+                                tdlib = vm.tdlib,
+                                onNavigateFolder = { vm.navigateToFolder(it) },
+                                onOpenLightbox = { file, list -> previewPair = file to list },
+                                onDownloadFile = {
+                                    ensureNotificationPermission()
+                                    vm.downloadFile(it)
+                                },
+                                onShareFile = vm::shareFile,
+                                onNewFolder = { activeDialog = ActiveDialog.CreateFolder },
+                                onUploadClick = { filePicker.launch(arrayOf("image/*", "video/*")) },
+                                onReviewBackupFolders = {
+                                    vm.selectTab(MainTab.SETTINGS)
+                                    requestDeviceFolderScan()
+                                },
+                            )
 
-                        MainTab.SETTINGS -> SettingsScreen(
-                            state = state,
-                            onSelectTheme = vm::setThemeMode,
-                            onScanDeviceFolders = ::requestDeviceFolderScan,
-                            onToggleDeviceFolderApproved = { folder, approved ->
-                                if (approved) ensureNotificationPermission()
-                                vm.setDeviceFolderApproved(folder, approved)
-                            },
-                            onBackupApprovedFolders = { onlyBucketId ->
-                                ensureNotificationPermission()
-                                vm.backupApprovedDeviceFolders(onlyBucketId)
-                            },
-                            onSaveAutoUpload = ::requestAutoUploadSave,
-                            onSyncPhotosNow = vm::syncNewPhotosNow,
-                            onCheckUpdates = vm::checkForUpdates,
-                            onInstallUpdate = {
-                                ensureNotificationPermission()
-                                vm.downloadAndInstallUpdate()
-                            },
-                            onScanQrLink = ::launchQrScanner,
-                            onLogout = vm::logout,
-                        )
+                            MainTab.SETTINGS -> SettingsScreen(
+                                state = state,
+                                onSelectTheme = vm::setThemeMode,
+                                onScanDeviceFolders = ::requestDeviceFolderScan,
+                                onToggleDeviceFolderApproved = { folder, approved ->
+                                    if (approved) ensureNotificationPermission()
+                                    vm.setDeviceFolderApproved(folder, approved)
+                                },
+                                onBackupApprovedFolders = { onlyBucketId ->
+                                    ensureNotificationPermission()
+                                    vm.backupApprovedDeviceFolders(onlyBucketId)
+                                },
+                                onSaveAutoUpload = ::requestAutoUploadSave,
+                                onSyncPhotosNow = vm::syncNewPhotosNow,
+                                onCheckUpdates = vm::checkForUpdates,
+                                onInstallUpdate = {
+                                    ensureNotificationPermission()
+                                    vm.downloadAndInstallUpdate()
+                                },
+                                onScanQrLink = ::launchQrScanner,
+                                onLogout = vm::logout,
+                            )
+                        }
                     }
-                }
-
-                AnimatedVisibility(
-                    visible = state.transfer != null,
-                    enter = slideInVertically(tween(300, easing = TelefilesMotion.SmoothOut)) { it } + fadeIn(tween(240)),
-                    exit = slideOutVertically(tween(240, easing = TelefilesMotion.SmoothInOut)) { it } + fadeOut(tween(200)),
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                ) {
-                    state.transfer?.let { transfer -> TransferProgressBanner(transfer = transfer) }
                 }
             }
+
+            // Live transfer banner floating above the capsule tab bar
+            AnimatedVisibility(
+                visible = state.transfer != null,
+                enter = slideInVertically(tween(280, easing = TelefilesMotion.SmoothOut)) { it } + fadeIn(tween(220)),
+                exit = slideOutVertically(tween(220, easing = TelefilesMotion.SmoothOut)) { it } + fadeOut(tween(180)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 84.dp),
+            ) {
+                state.transfer?.let { transfer -> TransferProgressBanner(transfer = transfer) }
+            }
+
+            // Snackbar host positioned above floating capsule nav bar
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 84.dp),
+            )
+
+            // High-contrast floating Add (+) button above right side of capsule tab bar
+            AnimatedVisibility(
+                visible = state.activeTab != MainTab.SETTINGS && state.transfer == null,
+                enter = scaleIn(initialScale = 0.85f, animationSpec = tween(220, easing = TelefilesMotion.SmoothOut)) + fadeIn(tween(200)),
+                exit = scaleOut(targetScale = 0.85f, animationSpec = tween(160)) + fadeOut(tween(150)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 92.dp),
+            ) {
+                val addInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    shape = CircleShape,
+                    color = c.primaryButtonBg,
+                    shadowElevation = if (c.isDark) 0.dp else 8.dp,
+                    border = if (c.isDark) BorderStroke(1.dp, c.borderStrong) else null,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .pressScale(addInteraction, pressedScale = 0.94f)
+                        .clickable(interactionSource = addInteraction, indication = null) {
+                            showUploadSheet = true
+                        },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add files or folder",
+                            tint = c.primaryButtonText,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+
+            // Brainly iOS-inspired Floating Capsule Bottom Navigation Bar
+            FloatingCapsuleTabBar(
+                activeTab = state.activeTab,
+                onSelectTab = vm::selectTab,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            )
         }
     }
 
@@ -632,8 +621,8 @@ fun TelefilesApp(
 
     if (showQrScanner) {
         QrScannerDialog(
-            title = "Scan Telegram Login QR",
-            subtitle = "Point your camera at a Telegram QR login code to authorize it with your account.",
+            title = "Scan Telegram QR",
+            subtitle = "Point your camera at a Telegram QR login code to authorize it",
             onScanned = { scanned ->
                 showQrScanner = false
                 vm.handleScannedQrAuthorize(scanned)
@@ -669,7 +658,7 @@ fun TelefilesApp(
         )
 
         ActiveDialog.CreateFolder -> NameInputDialog(
-            title = "New Folder",
+            title = "New folder",
             label = "Folder name",
             confirmLabel = "Create",
             onDismiss = { activeDialog = null },
@@ -677,8 +666,8 @@ fun TelefilesApp(
         )
 
         is ActiveDialog.RenameFolder -> NameInputDialog(
-            title = "Rename Folder",
-            label = "New folder name",
+            title = "Rename folder",
+            label = "Folder name",
             initialValue = dlg.folder.name,
             confirmLabel = "Save",
             onDismiss = { activeDialog = null },
@@ -697,7 +686,7 @@ fun TelefilesApp(
         is ActiveDialog.DeleteFolder -> ConfirmDeleteDialog(
             title = "Delete \"${dlg.folder.name}\"?",
             description = if (dlg.folder.fileCount > 0)
-                "This permanently deletes the folder and ${dlg.folder.fileCount} files inside it from your Telegram storage channel."
+                "This permanently deletes the folder and ${dlg.folder.fileCount} files from your Telegram storage channel."
             else
                 "This permanently deletes the empty folder.",
             onDismiss = { activeDialog = null },
@@ -705,7 +694,7 @@ fun TelefilesApp(
         )
 
         is ActiveDialog.RenameFile -> NameInputDialog(
-            title = "Rename File",
+            title = "Rename file",
             label = "File name",
             initialValue = dlg.file.name,
             confirmLabel = "Save",
@@ -730,5 +719,137 @@ fun TelefilesApp(
         )
 
         null -> Unit
+    }
+}
+
+@Composable
+private fun CircularHeaderButton(
+    icon: ImageVector,
+    contentDescription: String,
+    iconRotation: Float = 0f,
+    onClick: () -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        shape = CircleShape,
+        color = c.surface,
+        shadowElevation = if (c.isDark) 0.dp else 2.dp,
+        border = BorderStroke(1.dp, c.border),
+        modifier = Modifier
+            .size(40.dp)
+            .pressScale(interactionSource, pressedScale = 0.94f)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = c.textPrimary,
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer { rotationZ = iconRotation },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingCapsuleTabBar(
+    activeTab: MainTab,
+    onSelectTab: (MainTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalTelefilesColors.current
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp),
+        shape = RoundedCornerShape(999.dp),
+        color = c.surface,
+        shadowElevation = if (c.isDark) 0.dp else 10.dp,
+        border = BorderStroke(1.dp, c.border),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CapsuleTabItem(
+                label = "Files",
+                icon = Icons.Rounded.Folder,
+                selected = activeTab == MainTab.FILES,
+                onClick = { onSelectTab(MainTab.FILES) },
+                modifier = Modifier.weight(1f),
+            )
+            CapsuleTabItem(
+                label = "Gallery",
+                icon = Icons.Rounded.Collections,
+                selected = activeTab == MainTab.GALLERY,
+                onClick = { onSelectTab(MainTab.GALLERY) },
+                modifier = Modifier.weight(1f),
+            )
+            CapsuleTabItem(
+                label = "Settings",
+                icon = Icons.Rounded.Settings,
+                selected = activeTab == MainTab.SETTINGS,
+                onClick = { onSelectTab(MainTab.SETTINGS) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CapsuleTabItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalTelefilesColors.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) c.navActiveBg else Color.Transparent,
+        animationSpec = tween(220, easing = TelefilesMotion.SmoothOut),
+        label = "tab_bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) c.textPrimary else c.textMuted,
+        animationSpec = tween(220, easing = TelefilesMotion.SmoothOut),
+        label = "tab_content",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bgColor,
+        modifier = modifier
+            .fillMaxHeight()
+            .pressScale(interactionSource, pressedScale = 0.96f)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
     }
 }

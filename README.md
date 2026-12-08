@@ -4,7 +4,7 @@
 
 All files are stored uncompressed inside your private `Telefiles Cloud` Telegram channel, with nested folders and metadata synced via a pinned `telefiles-index.json` manifest.
 
-## Features (v2.2.0)
+## Features (v2.3.0)
 
 - **100% Serverless (Direct MTProto via TDLib)**: Connects natively from Android to Telegram (`com.github.tdlibx:td:1.8.56`) with zero intermediary server.
 - **Smooth Motion & Light/Dark/System Themes**: Fluid directional folder & tab transitions, animated Light/Dark color themes, spring press feedback, image crossfades, and hierarchical Back button navigation inside folders.
@@ -21,7 +21,7 @@ All files are stored uncompressed inside your private `Telefiles Cloud` Telegram
 
 ## Download & Install
 
-Grab the latest **`Telefiles-v2.2.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
+Grab the latest **`Telefiles-v2.3.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
 
 ## Build from Source
 
