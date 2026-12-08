@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
+import com.telefiles.app.data.formatCount
 import com.telefiles.app.ui.theme.DangerRed
 import com.telefiles.app.ui.theme.LocalTelefilesColors
 import com.telefiles.app.ui.theme.telefilesTextFieldColors
@@ -80,7 +81,7 @@ fun NameInputDialog(
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                placeholder = { Text(label) },
+                placeholder = { Text(label, color = c.placeholder) },
                 singleLine = true,
                 textStyle = TextStyle(fontSize = 15.sp, color = c.textPrimary),
                 colors = telefilesTextFieldColors(),
@@ -103,7 +104,7 @@ fun NameInputDialog(
                 ),
                 shape = RoundedCornerShape(999.dp),
             ) {
-                Text(confirmLabel)
+                Text(confirmLabel, color = c.primaryButtonText, fontWeight = FontWeight.Medium)
             }
         },
         dismissButton = {
@@ -192,7 +193,103 @@ fun DeleteFileDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
                 shape = RoundedCornerShape(999.dp),
             ) {
-                Text(if (alsoRemoveFromDevice) "Delete everywhere" else "Delete from cloud")
+                Text(if (alsoRemoveFromDevice) "Delete everywhere" else "Delete from cloud", color = Color.White, fontWeight = FontWeight.Medium)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = c.textMuted) }
+        },
+    )
+}
+
+@Composable
+fun BatchDeleteDialog(
+    folderCount: Int,
+    fileCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (alsoDeleteFromDevice: Boolean) -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    var alsoRemoveFromDevice by remember { mutableStateOf(false) }
+
+    val summary = buildList {
+        if (folderCount > 0) add(formatCount(folderCount, "folder"))
+        if (fileCount > 0) add(formatCount(fileCount, "file"))
+    }.joinToString(" and ")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Delete $summary?",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                color = c.textPrimary,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (folderCount > 0)
+                        "Selected folders, their contents, and selected files will be permanently deleted from your Telegram channel."
+                    else
+                        "Selected files will be permanently deleted from Telefiles and your Telegram channel.",
+                    fontSize = 14.sp,
+                    color = c.textMuted,
+                    lineHeight = 20.sp,
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (alsoRemoveFromDevice) c.dangerSoft else c.surfaceMuted,
+                    border = if (alsoRemoveFromDevice) BorderStroke(1.dp, c.dangerBorder) else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { alsoRemoveFromDevice = !alsoRemoveFromDevice },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = alsoRemoveFromDevice,
+                            onCheckedChange = { alsoRemoveFromDevice = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = DangerRed,
+                                uncheckedColor = c.textMuted,
+                                checkmarkColor = Color.White,
+                            ),
+                        )
+                        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(
+                                text = "Also remove from this device",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = c.textPrimary,
+                            )
+                            Text(
+                                text = "Delete matching copies from phone Gallery or Downloads",
+                                fontSize = 12.sp,
+                                color = c.textMuted,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm(alsoRemoveFromDevice)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
+                shape = RoundedCornerShape(999.dp),
+            ) {
+                Text(if (alsoRemoveFromDevice) "Delete everywhere" else "Delete", color = Color.White, fontWeight = FontWeight.Medium)
             }
         },
         dismissButton = {
@@ -206,6 +303,7 @@ fun MoveItemDialog(
     itemName: String,
     currentParentId: String?,
     excludeFolderId: String? = null,
+    excludeFolderIds: Set<String> = emptySet(),
     allFolders: List<FolderItem>,
     onDismiss: () -> Unit,
     onConfirm: (String?) -> Unit,
@@ -213,10 +311,11 @@ fun MoveItemDialog(
     val c = LocalTelefilesColors.current
     var selectedId by remember { mutableStateOf(currentParentId) }
 
-    val excluded = remember(allFolders, excludeFolderId) {
+    val excluded = remember(allFolders, excludeFolderId, excludeFolderIds) {
         val set = mutableSetOf<String>()
-        if (excludeFolderId != null) {
-            set.add(excludeFolderId)
+        if (excludeFolderId != null) set.add(excludeFolderId)
+        set.addAll(excludeFolderIds)
+        if (set.isNotEmpty()) {
             var added = true
             while (added) {
                 added = false
@@ -238,7 +337,7 @@ fun MoveItemDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
         shape = RoundedCornerShape(24.dp),
-        title = { Text("Move \"$itemName\"", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = c.textPrimary) },
+        title = { Text("Move $itemName", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = c.textPrimary) },
         text = {
             LazyColumn(
                 modifier = Modifier
@@ -276,7 +375,7 @@ fun MoveItemDialog(
                 ),
                 shape = RoundedCornerShape(999.dp),
             ) {
-                Text("Move here")
+                Text("Move here", color = c.primaryButtonText, fontWeight = FontWeight.Medium)
             }
         },
         dismissButton = {
@@ -347,7 +446,7 @@ fun ConfirmDeleteDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
                 shape = RoundedCornerShape(999.dp),
             ) {
-                Text(confirmText)
+                Text(confirmText, color = Color.White, fontWeight = FontWeight.Medium)
             }
         },
         dismissButton = {

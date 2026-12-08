@@ -4,8 +4,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Upload
@@ -50,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +84,8 @@ fun GalleryScreen(
     state: TelefilesUiState,
     tdlib: TdLibManager,
     onNavigateFolder: (String?) -> Unit,
+    onToggleSelectFolder: (String) -> Unit,
+    onToggleSelectFile: (String) -> Unit,
     onOpenLightbox: (FileItem, List<FileItem>) -> Unit,
     onDownloadFile: (FileItem) -> Unit,
     onShareFile: (FileItem) -> Unit,
@@ -87,6 +94,7 @@ fun GalleryScreen(
     onReviewBackupFolders: () -> Unit,
 ) {
     val c = LocalTelefilesColors.current
+    val haptic = LocalHapticFeedback.current
     val snapshot = GalleryFolderSnapshot(
         folderId = state.currentFolderId,
         depth = state.breadcrumbs.size,
@@ -195,9 +203,9 @@ fun GalleryScreen(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.height(44.dp),
                         ) {
-                            Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Upload, contentDescription = null, tint = c.primaryButtonText, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Upload media", fontWeight = FontWeight.Medium)
+                            Text("Upload media", color = c.primaryButtonText, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
@@ -209,8 +217,7 @@ fun GalleryScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 156.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Brainly-style elevated summary banner for unbacked-up device pictures
-                    if (page.folderId == null && unbackedUpTotal > 0) {
+                    if (page.folderId == null && unbackedUpTotal > 0 && !state.isSelectionMode) {
                         item(key = "unbacked_banner") {
                             Surface(
                                 onClick = onReviewBackupFolders,
@@ -287,7 +294,7 @@ fun GalleryScreen(
                                     color = c.textPrimary,
                                 )
                                 Text(
-                                    text = formatCount(page.subfolders.size, "folder"),
+                                    text = if (state.isSelectionMode) "Tap to select" else "${formatCount(page.subfolders.size, "folder")} · Hold to select",
                                     style = TextStyle(
                                         fontSize = 12.sp,
                                         color = c.textMuted,
@@ -306,11 +313,24 @@ fun GalleryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 rowAlbums.forEach { album ->
+                                    val isSelected = album.id in state.selectedFolderIds
                                     FolderAlbumCard(
                                         album = album,
                                         tdlib = tdlib,
+                                        selectionMode = state.isSelectionMode,
+                                        selected = isSelected,
                                         modifier = Modifier.weight(1f),
-                                        onClick = { onNavigateFolder(album.id) },
+                                        onClick = {
+                                            if (state.isSelectionMode) {
+                                                onToggleSelectFolder(album.id)
+                                            } else {
+                                                onNavigateFolder(album.id)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onToggleSelectFolder(album.id)
+                                        },
                                     )
                                 }
                                 if (rowAlbums.size == 1) Spacer(Modifier.weight(1f))
@@ -344,7 +364,6 @@ fun GalleryScreen(
                             }
                         }
 
-                        // Chronological date sections ("Today", "Yesterday", "Mar 22, 2026", ...)
                         for ((dateLabel, sectionItems) in dateSections) {
                             item(key = "date_${filter}_$dateLabel") {
                                 Row(
@@ -385,11 +404,24 @@ fun GalleryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     rowItems.forEach { media ->
+                                        val isSelected = media.id in state.selectedFileIds
                                         MediaTile(
                                             file = media,
                                             tdlib = tdlib,
+                                            selectionMode = state.isSelectionMode,
+                                            selected = isSelected,
                                             modifier = Modifier.weight(1f),
-                                            onClick = { onOpenLightbox(media, filteredMedia) },
+                                            onClick = {
+                                                if (state.isSelectionMode) {
+                                                    onToggleSelectFile(media.id)
+                                                } else {
+                                                    onOpenLightbox(media, filteredMedia)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onToggleSelectFile(media.id)
+                                            },
                                             onDownload = { onDownloadFile(media) },
                                             onShare = { onShareFile(media) },
                                         )
@@ -442,26 +474,34 @@ private fun PillFilterButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderAlbumCard(
     album: GalleryFolderSummary,
     tdlib: TdLibManager,
+    selectionMode: Boolean,
+    selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val c = LocalTelefilesColors.current
     val covers = album.previewFiles
     val interactionSource = remember { MutableInteractionSource() }
 
-    // Nested radius math: 22dp outer card - 8dp inset padding = 14dp inner mosaic radius
     Surface(
         modifier = modifier
             .pressScale(interactionSource, pressedScale = 0.98f)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         shape = RoundedCornerShape(22.dp),
-        color = c.surface,
+        color = if (selected) c.accentSoft else c.surface,
         shadowElevation = if (c.isDark) 0.dp else 2.dp,
-        border = BorderStroke(1.dp, c.border),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) c.accent else c.border),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Box(
@@ -499,6 +539,28 @@ private fun FolderAlbumCard(
                     }
                 }
 
+                if (selectionMode) {
+                    SelectionCheckBadge(
+                        selected = selected,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp),
+                    )
+                } else if (album.isHidden) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Slate900.copy(alpha = 0.78f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .size(26.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Lock, contentDescription = "Hidden album", tint = Color.White, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = Slate900.copy(alpha = 0.78f),
@@ -530,7 +592,10 @@ private fun FolderAlbumCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = formatBytes(album.totalBytes),
+                    text = buildString {
+                        if (album.isHidden) append("Hidden · ")
+                        append(formatBytes(album.totalBytes))
+                    },
                     style = TextStyle(
                         fontSize = 12.sp,
                         color = c.textMuted,
@@ -553,12 +618,16 @@ private fun CoverSlot(file: FileItem, tdlib: TdLibManager, modifier: Modifier) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaTile(
     file: FileItem,
     tdlib: TdLibManager,
+    selectionMode: Boolean,
+    selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onDownload: () -> Unit,
     onShare: () -> Unit,
 ) {
@@ -569,8 +638,17 @@ private fun MediaTile(
             .aspectRatio(1f)
             .pressScale(interactionSource, pressedScale = 0.96f)
             .clip(RoundedCornerShape(14.dp))
+            .then(
+                if (selected) Modifier.border(2.5.dp, c.accent, RoundedCornerShape(14.dp))
+                else Modifier,
+            )
             .background(c.surfacePill)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
     ) {
         if (file.mediaKind == "image") {
             TelegramThumbImage(file = file, tdlib = tdlib, modifier = Modifier.fillMaxSize())
@@ -589,30 +667,47 @@ private fun MediaTile(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Surface(
-                onClick = onShare,
-                shape = CircleShape,
-                color = Slate900.copy(alpha = 0.68f),
-                modifier = Modifier.size(26.dp),
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(c.accent.copy(alpha = 0.18f)),
+            )
+        }
+
+        if (selectionMode) {
+            SelectionCheckBadge(
+                selected = selected,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Share, contentDescription = "Share ${file.name}", tint = Color.White, modifier = Modifier.size(13.dp))
+                Surface(
+                    onClick = onShare,
+                    shape = CircleShape,
+                    color = Slate900.copy(alpha = 0.68f),
+                    modifier = Modifier.size(26.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share ${file.name}", tint = Color.White, modifier = Modifier.size(13.dp))
+                    }
                 }
-            }
-            Surface(
-                onClick = onDownload,
-                shape = CircleShape,
-                color = Slate900.copy(alpha = 0.68f),
-                modifier = Modifier.size(26.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Download, contentDescription = "Download ${file.name}", tint = Color.White, modifier = Modifier.size(14.dp))
+                Surface(
+                    onClick = onDownload,
+                    shape = CircleShape,
+                    color = Slate900.copy(alpha = 0.68f),
+                    modifier = Modifier.size(26.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Download ${file.name}", tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
                 }
             }
         }

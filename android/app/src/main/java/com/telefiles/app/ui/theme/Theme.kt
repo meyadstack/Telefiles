@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
@@ -30,9 +31,8 @@ enum class ThemeMode(val key: String, val label: String) {
     }
 }
 
-// Brand & semantic constants
 val TelefilesBlue = Color(0xFF2451EC)
-val TelefilesBlueLight = Color(0xFF4F7BFF)
+val TelefilesBlueLight = Color(0xFF5A84FF)
 val DangerRed = Color(0xFFDC2626)
 val Slate900 = Color(0xFF111114)
 
@@ -101,8 +101,8 @@ private val DarkTelefilesPalette = TelefilesPalette(
     borderStrong = Color(0x2CFFFFFF),
     textPrimary = Color(0xFFF5F5F7),
     textSecondary = Color(0xFFB4B4BE),
-    textMuted = Color(0xFF85858F),
-    placeholder = Color(0xFF6B6B76),
+    textMuted = Color(0xFF8E8E99),
+    placeholder = Color(0xFF767682),
     primaryButtonBg = Color(0xFFF5F5F7),
     primaryButtonText = Color(0xFF111114),
     accent = Color(0xFF5A84FF),
@@ -123,7 +123,7 @@ val LocalTelefilesColors = staticCompositionLocalOf { LightTelefilesPalette }
 private fun animColor(target: Color, label: String): Color {
     val color by animateColorAsState(
         targetValue = target,
-        animationSpec = tween(durationMillis = 320, easing = ThemeEasing),
+        animationSpec = tween(durationMillis = 280, easing = ThemeEasing),
         label = label,
     )
     return color
@@ -156,13 +156,18 @@ private fun animatedPalette(target: TelefilesPalette): TelefilesPalette = Telefi
     navActiveBg = animColor(target.navActiveBg, "navActiveBg"),
 )
 
-private fun buildTypography(palette: TelefilesPalette) = Typography(
-    headlineSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp, color = palette.textPrimary),
-    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.2).sp, color = palette.textPrimary),
-    titleMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 22.sp, color = palette.textPrimary),
-    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp, color = palette.textPrimary),
-    bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp, color = palette.textSecondary),
-    labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, color = palette.textMuted),
+/**
+ * Keep Typography colors Unspecified so LocalContentColor always governs Buttons,
+ * Snackbars, Menus, Chips, and Light <-> Dark theme switches with zero invisible text.
+ */
+private val TelefilesTypography = Typography(
+    headlineSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.2).sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 22.sp),
+    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp),
+    bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp),
+    labelLarge = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
 )
 
 @Composable
@@ -217,6 +222,12 @@ fun TelefilesTheme(
             onSurface = palette.textPrimary,
             surfaceVariant = palette.surfacePill,
             onSurfaceVariant = palette.textMuted,
+            surfaceContainer = palette.surface,
+            surfaceContainerHigh = palette.surfacePill,
+            surfaceContainerLowest = palette.canvas,
+            inverseSurface = palette.primaryButtonBg,
+            inverseOnSurface = palette.primaryButtonText,
+            inversePrimary = palette.accent,
             outline = palette.border,
             outlineVariant = palette.border,
             error = palette.danger,
@@ -238,6 +249,12 @@ fun TelefilesTheme(
             onSurface = palette.textPrimary,
             surfaceVariant = palette.surfacePill,
             onSurfaceVariant = palette.textMuted,
+            surfaceContainer = palette.surface,
+            surfaceContainerHigh = palette.surfacePill,
+            surfaceContainerLowest = palette.canvas,
+            inverseSurface = palette.primaryButtonBg,
+            inverseOnSurface = palette.primaryButtonText,
+            inversePrimary = palette.accent,
             outline = palette.border,
             outlineVariant = palette.border,
             error = palette.danger,
@@ -245,11 +262,15 @@ fun TelefilesTheme(
         )
     }
 
-    CompositionLocalProvider(LocalTelefilesColors provides palette) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = buildTypography(palette),
-            content = { content(isDark) },
-        )
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = TelefilesTypography,
+    ) {
+        CompositionLocalProvider(
+            LocalTelefilesColors provides palette,
+            LocalContentColor provides palette.textPrimary,
+        ) {
+            content(isDark)
+        }
     }
 }

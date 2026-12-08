@@ -24,11 +24,14 @@ import com.telefiles.app.data.CloudIndexManifest
 import com.telefiles.app.data.DeviceBackupScanner
 import com.telefiles.app.data.DeviceDeleteOutcome
 import com.telefiles.app.data.DeviceFolderBackupStatus
+import com.telefiles.app.data.FileCategoryFilter
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.data.GalleryFolderSummary
+import com.telefiles.app.data.SecurityPrefs
 import com.telefiles.app.data.StorageStats
 import com.telefiles.app.data.StoredFileRecord
+import com.telefiles.app.data.StoredFolderRecord
 import com.telefiles.app.data.TdAuthState
 import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.TelegramApiCreds
@@ -64,6 +67,12 @@ data class ShareFileEvent(
     val fileName: String,
 )
 
+data class ShareMultipleFilesEvent(
+    val uris: List<Uri>,
+    val mimeType: String,
+    val title: String,
+)
+
 data class TelefilesUiState(
     val creds: TelegramApiCreds? = null,
     val authState: TdAuthState = TdAuthState.Idle,
@@ -81,10 +90,23 @@ data class TelefilesUiState(
     val gallerySubfolders: List<GalleryFolderSummary> = emptyList(),
     val galleryMedia: List<FileItem> = emptyList(),
     val searchQuery: String = "",
+    val fileCategoryFilter: FileCategoryFilter = FileCategoryFilter.ALL,
+    val categoryCounts: Map<FileCategoryFilter, Int> = emptyMap(),
     val syncing: Boolean = false,
     val transfer: TransferProgress? = null,
     val autoUpload: AutoUploadSettings = AutoUploadSettings(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+
+    // Multi-select state (works for both photos/files and folders)
+    val selectedFolderIds: Set<String> = emptySet(),
+    val selectedFileIds: Set<String> = emptySet(),
+
+    // Biometric lock & Hidden folders vault
+    val biometricAppLockEnabled: Boolean = false,
+    val appLocked: Boolean = false,
+    val hiddenUnlocked: Boolean = false,
+    val hiddenFolderCount: Int = 0,
+    val hiddenFolders: List<FolderItem> = emptyList(),
 
     // Device Picture Backup Scanner state
     val deviceFolders: List<DeviceFolderBackupStatus> = emptyList(),
@@ -96,19 +118,27 @@ data class TelefilesUiState(
     val updateInfo: UpdateReleaseInfo? = null,
     val updateError: String? = null,
     val updateDownloadProgress: Float? = null,
-)
+) {
+    val isSelectionMode: Boolean get() = selectedFolderIds.isNotEmpty() || selectedFileIds.isNotEmpty()
+    val selectedTotalCount: Int get() = selectedFolderIds.size + selectedFileIds.size
+}
 
 class TelefilesViewModel(application: Application) : AndroidViewModel(application) {
     val tdlib = TdLibManager.getInstance(application.applicationContext)
     private val autoUploadPrefs = AutoUploadPrefs(application.applicationContext)
+    private val securityPrefs = SecurityPrefs(application.applicationContext)
     private val uiPrefs = application.applicationContext.getSharedPreferences("telefiles_ui_prefs", Context.MODE_PRIVATE)
     private val updater = AppUpdater(application.applicationContext)
+
+    private val initialLockEnabled = securityPrefs.isBiometricAppLockEnabled()
 
     private val _state = MutableStateFlow(
         TelefilesUiState(
             creds = tdlib.getSavedCredentials(),
             autoUpload = autoUploadPrefs.getSettings(),
             themeMode = ThemeMode.fromKey(uiPrefs.getString("theme_mode", ThemeMode.SYSTEM.key)),
+            biometricAppLockEnabled = initialLockEnabled,
+            appLocked = initialLockEnabled,
         ),
     )
     val state: StateFlow<TelefilesUiState> = _state.asStateFlow()
@@ -118,6 +148,9 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _shareFileEvents = MutableSharedFlow<ShareFileEvent>(extraBufferCapacity = 4)
     val shareFileEvents: SharedFlow<ShareFileEvent> = _shareFileEvents.asSharedFlow()
+
+    private val _shareMultipleEvents = MutableSharedFlow<ShareMultipleFilesEvent>(extraBufferCapacity = 4)
+    val shareMultipleEvents: SharedFlow<ShareMultipleFilesEvent> = _shareMultipleEvents.asSharedFlow()
 
     private val _deviceDeleteIntents = MutableSharedFlow<IntentSender>(extraBufferCapacity = 4)
     val deviceDeleteIntents: SharedFlow<IntentSender> = _deviceDeleteIntents.asSharedFlow()
@@ -162,34 +195,92 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun applyManifestAndUser(user: UserProfile?, manifest: CloudIndexManifest) {
         val current = _state.value
-        val folderId = current.currentFolderId
-        val q = current.searchQuery.trim().lowercase()
+        val hiddenSubtreeIds = tdlib.getHiddenFolderSubtreeIds(manifest.folders)
+        val hiddenUnlocked = current.hiddenUnlocked
 
-        val allFolders = manifest.folders
+        // If hidden vault was locked while browsing inside a hidden folder, step safely back to root
+        val folderId = if (!hiddenUnlocked && current.currentFolderId != null && current.currentFolderId in hiddenSubtreeIds) {
+            null
+        } else {
+            current.currentFolderId
+        }
+
+        val q = current.searchQuery.trim().lowercase()
+        val category = current.fileCategoryFilter
+
+        val accessibleFolders = if (hiddenUnlocked) {
+            manifest.folders
+        } else {
+            manifest.folders.filterNot { it.id in hiddenSubtreeIds }
+        }
+        val accessibleFiles = if (hiddenUnlocked) {
+            manifest.files
+        } else {
+            manifest.files.filterNot { it.folderId != null && it.folderId in hiddenSubtreeIds }
+        }
+
+        val folderNameById = manifest.folders.associate { it.id to it.name }
+
+        val allFolders = accessibleFolders
             .sortedBy { it.name.lowercase() }
             .map { tdlib.enrichFolder(it, manifest) }
 
-        val visibleFolders = (
-            if (q.isNotEmpty()) manifest.folders.filter { it.name.lowercase().contains(q) }
-            else manifest.folders.filter { it.parentId == folderId }
-        ).sortedBy { it.name.lowercase() }.map { tdlib.enrichFolder(it, manifest) }
-
-        val visibleFiles = (
-            if (q.isNotEmpty()) manifest.files.filter { it.name.lowercase().contains(q) }
-            else manifest.files.filter { it.folderId == folderId }
-        ).map { toFileItem(it) }
-            .sortedWith(
-                compareByDescending<FileItem> { it.effectiveTimestampMs }
-                    .thenByDescending { it.name.lowercase() },
-            )
-
-        val gallerySubfolders = manifest.folders
-            .filter { it.parentId == folderId }
+        val hiddenFoldersList = manifest.folders
+            .filter { it.isHidden }
             .sortedBy { it.name.lowercase() }
+            .map { tdlib.enrichFolder(it, manifest) }
+
+        // Scope files for category counting & category filtering:
+        // At root -> all accessible files; inside a folder -> files in this folder + its accessible subfolders
+        val scopedFilesForCategories = if (folderId == null) {
+            accessibleFiles
+        } else {
+            val subIds = tdlib.getDescendantFolderIds(folderId, accessibleFolders)
+            accessibleFiles.filter { it.folderId != null && it.folderId in subIds }
+        }
+        val categoryCounts = buildMap {
+            put(FileCategoryFilter.ALL, scopedFilesForCategories.size)
+            for (cat in FileCategoryFilter.entries) {
+                if (cat != FileCategoryFilter.ALL) {
+                    put(cat, scopedFilesForCategories.count { it.mediaKind == cat.key })
+                }
+            }
+        }
+
+        val visibleFolders = when {
+            category != FileCategoryFilter.ALL -> emptyList()
+            q.isNotEmpty() -> accessibleFolders.filter { it.name.lowercase().contains(q) }
+            else -> accessibleFolders.filter { it.parentId == folderId }
+        }.sortedWith(
+            compareByDescending<StoredFolderRecord> { it.isHidden }
+                .thenBy { it.name.lowercase() },
+        ).map { tdlib.enrichFolder(it, manifest) }
+
+        val showFolderHint = q.isNotEmpty() || category != FileCategoryFilter.ALL
+        val visibleFiles = when {
+            category != FileCategoryFilter.ALL -> scopedFilesForCategories.filter { rec ->
+                rec.mediaKind == category.key && (q.isEmpty() || rec.name.lowercase().contains(q))
+            }
+            q.isNotEmpty() -> accessibleFiles.filter { it.name.lowercase().contains(q) }
+            else -> accessibleFiles.filter { it.folderId == folderId }
+        }.map { rec ->
+            val hint = if (showFolderHint) rec.folderId?.let { folderNameById[it] } ?: "My Drive" else null
+            toFileItem(rec, folderNameHint = hint)
+        }.sortedWith(
+            compareByDescending<FileItem> { it.effectiveTimestampMs }
+                .thenByDescending { it.name.lowercase() },
+        )
+
+        val gallerySubfolders = accessibleFolders
+            .filter { it.parentId == folderId }
+            .sortedWith(
+                compareByDescending<StoredFolderRecord> { it.isHidden }
+                    .thenBy { it.name.lowercase() },
+            )
             .map { folder ->
                 val enriched = tdlib.enrichFolder(folder, manifest)
-                val subIds = tdlib.getDescendantFolderIds(folder.id, manifest.folders)
-                val previews = manifest.files
+                val subIds = tdlib.getDescendantFolderIds(folder.id, accessibleFolders)
+                val previews = accessibleFiles
                     .filter { it.folderId != null && it.folderId in subIds && (it.mediaKind == "image" || it.mediaKind == "video") }
                     .map { toFileItem(it) }
                     .sortedWith(
@@ -206,10 +297,11 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                     mediaCount = enriched.mediaCount,
                     totalBytes = enriched.totalBytes,
                     previewFiles = previews,
+                    isHidden = enriched.isHidden,
                 )
             }
 
-        val galleryMedia = manifest.files
+        val galleryMedia = accessibleFiles
             .filter { it.folderId == folderId && (it.mediaKind == "image" || it.mediaKind == "video") }
             .map { toFileItem(it) }
             .sortedWith(
@@ -218,16 +310,21 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             )
 
         val stats = StorageStats(
-            totalFiles = manifest.files.size,
-            totalFolders = manifest.folders.size,
-            totalBytes = manifest.files.sumOf { it.size },
-            imageCount = manifest.files.count { it.mediaKind == "image" },
-            videoCount = manifest.files.count { it.mediaKind == "video" },
+            totalFiles = accessibleFiles.size,
+            totalFolders = accessibleFolders.size,
+            totalBytes = accessibleFiles.sumOf { it.size },
+            imageCount = accessibleFiles.count { it.mediaKind == "image" },
+            videoCount = accessibleFiles.count { it.mediaKind == "video" },
         )
+
+        // Drop any stale IDs from selection if items were deleted or hidden
+        val validFolderIds = (visibleFolders.map { it.id } + gallerySubfolders.map { it.id }).toSet()
+        val validFileIds = (visibleFiles.map { it.id } + galleryMedia.map { it.id }).toSet()
 
         _state.update {
             it.copy(
                 user = user,
+                currentFolderId = folderId,
                 stats = stats,
                 breadcrumbs = tdlib.buildBreadcrumbs(folderId, manifest.folders),
                 allFolders = allFolders,
@@ -235,12 +332,17 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                 files = visibleFiles,
                 gallerySubfolders = gallerySubfolders,
                 galleryMedia = galleryMedia,
+                categoryCounts = categoryCounts,
+                hiddenFolderCount = hiddenFoldersList.size,
+                hiddenFolders = hiddenFoldersList,
+                selectedFolderIds = it.selectedFolderIds.intersect(validFolderIds),
+                selectedFileIds = it.selectedFileIds.intersect(validFileIds),
                 autoUpload = autoUploadPrefs.getSettings(),
             )
         }
     }
 
-    private fun toFileItem(rec: StoredFileRecord): FileItem = FileItem(
+    private fun toFileItem(rec: StoredFileRecord, folderNameHint: String? = null): FileItem = FileItem(
         id = rec.id,
         folderId = rec.folderId,
         name = rec.name,
@@ -254,6 +356,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         updatedAt = rec.updatedAt,
         takenAt = rec.takenAt,
         effectiveTimestampMs = resolveEffectiveTimestampMs(rec.takenAt, rec.name, rec.createdAt),
+        folderNameHint = folderNameHint,
     )
 
     private fun hasPhotoReadPermission(): Boolean {
@@ -351,9 +454,307 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         setThemeMode(if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK)
     }
 
+    // --- Biometric Lock & Hidden Folders Vault ---
+    fun setBiometricAppLock(enabled: Boolean) {
+        securityPrefs.setBiometricAppLockEnabled(enabled)
+        _state.update {
+            it.copy(
+                biometricAppLockEnabled = enabled,
+                appLocked = if (!enabled) false else it.appLocked,
+            )
+        }
+        emitMessage(if (enabled) "Biometric app lock enabled" else "Biometric app lock disabled")
+    }
+
+    fun unlockApp() {
+        _state.update { it.copy(appLocked = false) }
+    }
+
+    fun onAppBackgrounded() {
+        val current = _state.value
+        val shouldLockApp = current.biometricAppLockEnabled && current.user != null
+        val shouldLockHidden = current.hiddenUnlocked
+        if (shouldLockApp || shouldLockHidden) {
+            _state.update {
+                it.copy(
+                    appLocked = if (shouldLockApp) true else it.appLocked,
+                    hiddenUnlocked = false,
+                    selectedFolderIds = emptySet(),
+                    selectedFileIds = emptySet(),
+                )
+            }
+            if (shouldLockHidden) {
+                applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+            }
+        }
+    }
+
+    fun unlockHiddenFolders() {
+        _state.update { it.copy(hiddenUnlocked = true) }
+        applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+        emitMessage("Hidden folders unlocked")
+    }
+
+    fun lockHiddenFolders() {
+        _state.update {
+            it.copy(
+                hiddenUnlocked = false,
+                selectedFolderIds = emptySet(),
+                selectedFileIds = emptySet(),
+            )
+        }
+        applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+        emitMessage("Hidden folders locked")
+    }
+
+    fun setFolderHidden(folder: FolderItem, hidden: Boolean) {
+        viewModelScope.launch {
+            try {
+                tdlib.setFoldersHidden(setOf(folder.id), hidden)
+                emitMessage(if (hidden) "\"${folder.name}\" moved to hidden folders" else "\"${folder.name}\" is now visible")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Could not update folder visibility")
+            }
+        }
+    }
+
+    // --- Category Filter & Multi-Select ---
+    fun setFileCategoryFilter(filter: FileCategoryFilter) {
+        _state.update {
+            it.copy(
+                fileCategoryFilter = filter,
+                selectedFolderIds = emptySet(),
+                selectedFileIds = emptySet(),
+            )
+        }
+        applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+    }
+
+    fun toggleSelectFolder(folderId: String) {
+        _state.update { s ->
+            val next = if (folderId in s.selectedFolderIds) s.selectedFolderIds - folderId else s.selectedFolderIds + folderId
+            s.copy(selectedFolderIds = next)
+        }
+    }
+
+    fun toggleSelectFile(fileId: String) {
+        _state.update { s ->
+            val next = if (fileId in s.selectedFileIds) s.selectedFileIds - fileId else s.selectedFileIds + fileId
+            s.copy(selectedFileIds = next)
+        }
+    }
+
+    fun selectAllVisible() {
+        _state.update { s ->
+            when (s.activeTab) {
+                MainTab.FILES -> s.copy(
+                    selectedFolderIds = s.folders.map { it.id }.toSet(),
+                    selectedFileIds = s.files.map { it.id }.toSet(),
+                )
+                MainTab.GALLERY -> s.copy(
+                    selectedFolderIds = s.gallerySubfolders.map { it.id }.toSet(),
+                    selectedFileIds = s.galleryMedia.map { it.id }.toSet(),
+                )
+                MainTab.SETTINGS -> s
+            }
+        }
+    }
+
+    fun clearSelection() {
+        _state.update { it.copy(selectedFolderIds = emptySet(), selectedFileIds = emptySet()) }
+    }
+
+    fun moveSelectedItems(targetFolderId: String?) {
+        val folderIds = _state.value.selectedFolderIds
+        val fileIds = _state.value.selectedFileIds
+        if (folderIds.isEmpty() && fileIds.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                tdlib.moveItemsBatch(folderIds, fileIds, targetFolderId)
+                clearSelection()
+                val total = folderIds.size + fileIds.size
+                emitMessage("Moved ${if (total == 1) "1 item" else "$total items"}")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Move failed")
+            }
+        }
+    }
+
+    fun setSelectedFoldersHidden(hidden: Boolean) {
+        val folderIds = _state.value.selectedFolderIds
+        if (folderIds.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                tdlib.setFoldersHidden(folderIds, hidden)
+                clearSelection()
+                emitMessage(
+                    if (hidden) "Hidden ${if (folderIds.size == 1) "1 folder" else "${folderIds.size} folders"}"
+                    else "Unhidden ${if (folderIds.size == 1) "1 folder" else "${folderIds.size} folders"}",
+                )
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Could not update hidden state")
+            }
+        }
+    }
+
+    fun downloadSelectedFiles() {
+        val selectedIds = _state.value.selectedFileIds
+        if (selectedIds.isEmpty()) return
+        val targets = (_state.value.files + _state.value.galleryMedia)
+            .distinctBy { it.id }
+            .filter { it.id in selectedIds }
+        if (targets.isEmpty()) return
+        val appCtx = getApplication<Application>()
+        clearSelection()
+
+        viewModelScope.launch {
+            var savedCount = 0
+            for ((idx, file) in targets.withIndex()) {
+                val title = "Downloading ${idx + 1} of ${targets.size}"
+                _state.update {
+                    it.copy(transfer = TransferProgress(title, file.name, 0.04f, isUpload = false))
+                }
+                TransferNotificationHelper.showProgress(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                    title = title,
+                    subtitle = file.name,
+                    progress = 0.04f,
+                    isUpload = false,
+                    force = true,
+                )
+                try {
+                    tdlib.saveToDeviceDownloads(file) { pct ->
+                        _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                        TransferNotificationHelper.showProgress(
+                            context = appCtx,
+                            notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                            title = title,
+                            subtitle = file.name,
+                            progress = pct,
+                            isUpload = false,
+                        )
+                    }
+                    savedCount++
+                } catch (e: Exception) {
+                    emitMessage(e.message ?: "Download failed for ${file.name}")
+                }
+            }
+            if (savedCount > 0) {
+                val msg = "Saved ${if (savedCount == 1) "1 file" else "$savedCount files"} to Downloads/Telefiles"
+                emitMessage(msg)
+                TransferNotificationHelper.showComplete(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                    title = "Download complete",
+                    message = msg,
+                    isUpload = false,
+                )
+            } else {
+                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_DOWNLOAD_ID)
+            }
+            _state.update { it.copy(transfer = null) }
+        }
+    }
+
+    fun shareSelectedFiles() {
+        val selectedIds = _state.value.selectedFileIds
+        if (selectedIds.isEmpty()) return
+        val targets = (_state.value.files + _state.value.galleryMedia)
+            .distinctBy { it.id }
+            .filter { it.id in selectedIds }
+        if (targets.isEmpty()) return
+        if (targets.size == 1) {
+            clearSelection()
+            shareFile(targets.first())
+            return
+        }
+        val appCtx = getApplication<Application>()
+        clearSelection()
+
+        viewModelScope.launch {
+            val uris = mutableListOf<Uri>()
+            for ((idx, file) in targets.withIndex()) {
+                val title = "Preparing share (${idx + 1}/${targets.size})"
+                _state.update {
+                    it.copy(transfer = TransferProgress(title, file.name, 0.06f, isUpload = false))
+                }
+                TransferNotificationHelper.showProgress(
+                    context = appCtx,
+                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
+                    title = title,
+                    subtitle = file.name,
+                    progress = 0.06f,
+                    isUpload = false,
+                    force = true,
+                )
+                runCatching {
+                    val uri = tdlib.prepareShareUri(file) { pct ->
+                        _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                    }
+                    uris.add(uri)
+                }
+            }
+            TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_DOWNLOAD_ID)
+            _state.update { it.copy(transfer = null) }
+            if (uris.isNotEmpty()) {
+                val allImages = targets.all { it.mediaKind == "image" }
+                val allVideos = targets.all { it.mediaKind == "video" }
+                val mime = when {
+                    allImages -> "image/*"
+                    allVideos -> "video/*"
+                    else -> "*/*"
+                }
+                _shareMultipleEvents.tryEmit(ShareMultipleFilesEvent(uris, mime, "Share ${uris.size} files"))
+            } else {
+                emitMessage("Could not prepare selected files for sharing")
+            }
+        }
+    }
+
+    fun deleteSelectedItems(alsoDeleteFromDevice: Boolean) {
+        val folderIds = _state.value.selectedFolderIds
+        val fileIds = _state.value.selectedFileIds
+        if (folderIds.isEmpty() && fileIds.isEmpty()) return
+        val total = folderIds.size + fileIds.size
+        clearSelection()
+
+        viewModelScope.launch {
+            try {
+                val deletedRecords = tdlib.deleteItemsBatch(folderIds, fileIds)
+                if (alsoDeleteFromDevice && deletedRecords.isNotEmpty()) {
+                    val deletedItems = deletedRecords.map { toFileItem(it) }
+                    when (val outcome = tdlib.deleteDeviceCopiesForFiles(deletedItems)) {
+                        is DeviceDeleteOutcome.DeletedDirectly -> {
+                            emitMessage("Deleted $total items from Telegram and device")
+                        }
+                        is DeviceDeleteOutcome.NeedsSystemConfirmation -> {
+                            emitMessage("Deleted from Telegram · confirm device removal")
+                            _deviceDeleteIntents.tryEmit(outcome.intentSender)
+                        }
+                        DeviceDeleteOutcome.NothingOnDevice -> {
+                            emitMessage("Deleted $total items from Telegram")
+                        }
+                    }
+                } else {
+                    emitMessage("Deleted ${if (total == 1) "1 item" else "$total items"} from Telegram")
+                }
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Delete failed")
+            }
+        }
+    }
+
     // --- Navigation & Sync ---
     fun selectTab(tab: MainTab) {
-        _state.update { it.copy(activeTab = tab, searchQuery = "") }
+        _state.update {
+            it.copy(
+                activeTab = tab,
+                searchQuery = "",
+                selectedFolderIds = emptySet(),
+                selectedFileIds = emptySet(),
+            )
+        }
         applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
     }
 
@@ -363,6 +764,9 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                 currentFolderId = folderId,
                 activeTab = switchToTab ?: it.activeTab,
                 searchQuery = "",
+                fileCategoryFilter = FileCategoryFilter.ALL,
+                selectedFolderIds = emptySet(),
+                selectedFileIds = emptySet(),
             )
         }
         applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
@@ -370,8 +774,16 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun navigateUp(): Boolean {
         val current = _state.value
+        if (current.isSelectionMode) {
+            clearSelection()
+            return true
+        }
         if (current.searchQuery.isNotEmpty()) {
             updateSearch("")
+            return true
+        }
+        if (current.fileCategoryFilter != FileCategoryFilter.ALL) {
+            setFileCategoryFilter(FileCategoryFilter.ALL)
             return true
         }
         if (current.currentFolderId != null) {

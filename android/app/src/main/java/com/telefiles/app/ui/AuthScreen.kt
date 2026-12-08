@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,7 +31,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Key
@@ -57,6 +57,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.telefiles.app.R
 import com.telefiles.app.data.TdAuthState
 import com.telefiles.app.ui.theme.LocalTelefilesColors
 import com.telefiles.app.ui.theme.telefilesTextFieldColors
@@ -110,15 +113,14 @@ fun AuthScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = c.primaryButtonBg,
+                    color = Color(0xFF111114),
                     modifier = Modifier.size(40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = null,
-                            tint = c.primaryButtonText,
-                            modifier = Modifier.size(18.dp),
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_telefiles_mark),
+                            contentDescription = "Telefiles",
+                            modifier = Modifier.size(28.dp),
                         )
                     }
                 }
@@ -211,7 +213,7 @@ fun AuthScreen(
                                 OutlinedTextField(
                                     value = code,
                                     onValueChange = { code = it },
-                                    placeholder = { Text("12345") },
+                                    placeholder = { Text("12345", color = c.placeholder) },
                                     leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
                                     singleLine = true,
                                     textStyle = TextStyle(
@@ -240,9 +242,9 @@ fun AuthScreen(
                                     if (state.authLoading) {
                                         CircularProgressIndicator(modifier = Modifier.size(18.dp), color = c.primaryButtonText, strokeWidth = 2.dp)
                                         Spacer(Modifier.width(10.dp))
-                                        Text("Verifying")
+                                        Text("Verifying", color = c.primaryButtonText)
                                     } else {
-                                        Text("Verify and open drive", fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                        Text("Verify and open drive", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = c.primaryButtonText)
                                     }
                                 }
                             }
@@ -266,7 +268,7 @@ fun AuthScreen(
                                 OutlinedTextField(
                                     value = password,
                                     onValueChange = { password = it },
-                                    placeholder = { Text("Cloud password") },
+                                    placeholder = { Text("Cloud password", color = c.placeholder) },
                                     leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
                                     trailingIcon = {
                                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -297,7 +299,7 @@ fun AuthScreen(
                                     if (state.authLoading) {
                                         CircularProgressIndicator(modifier = Modifier.size(18.dp), color = c.primaryButtonText, strokeWidth = 2.dp)
                                     } else {
-                                        Text("Continue", fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                        Text("Continue", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = c.primaryButtonText)
                                     }
                                 }
                             }
@@ -351,7 +353,7 @@ fun AuthScreen(
                                         OutlinedTextField(
                                             value = apiIdInput,
                                             onValueChange = { apiIdInput = it },
-                                            placeholder = { Text("API ID · e.g. 24159821") },
+                                            placeholder = { Text("API ID · e.g. 24159821", color = c.placeholder) },
                                             singleLine = true,
                                             textStyle = TextStyle(fontSize = 15.sp, color = c.textPrimary, fontFeatureSettings = "tnum"),
                                             colors = fieldColors,
@@ -362,7 +364,7 @@ fun AuthScreen(
                                         OutlinedTextField(
                                             value = apiHashInput,
                                             onValueChange = { apiHashInput = it },
-                                            placeholder = { Text("API Hash · 32 characters") },
+                                            placeholder = { Text("API Hash · 32 characters", color = c.placeholder) },
                                             singleLine = true,
                                             textStyle = TextStyle(fontSize = 14.sp, color = c.textPrimary),
                                             colors = fieldColors,
@@ -391,7 +393,7 @@ fun AuthScreen(
                                 OutlinedTextField(
                                     value = phone,
                                     onValueChange = { phone = it },
-                                    placeholder = { Text("Phone number · e.g. +8801712345678") },
+                                    placeholder = { Text("Phone number · e.g. +8801712345678", color = c.placeholder) },
                                     leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
                                     singleLine = true,
                                     textStyle = TextStyle(fontSize = 16.sp, color = c.textPrimary, fontFeatureSettings = "tnum"),
@@ -415,11 +417,11 @@ fun AuthScreen(
                                     if (state.authLoading) {
                                         CircularProgressIndicator(modifier = Modifier.size(18.dp), color = c.primaryButtonText, strokeWidth = 2.dp)
                                         Spacer(Modifier.width(10.dp))
-                                        Text("Sending code")
+                                        Text("Sending code", color = c.primaryButtonText)
                                     } else {
-                                        Text("Continue", fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                        Text("Continue", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = c.primaryButtonText)
                                         Spacer(Modifier.width(6.dp))
-                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = c.primaryButtonText, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }

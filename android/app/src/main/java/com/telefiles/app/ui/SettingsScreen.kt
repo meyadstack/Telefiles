@@ -31,8 +31,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsBrightness
@@ -71,6 +74,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.telefiles.app.BuildConfig
 import com.telefiles.app.data.DeviceFolderBackupStatus
+import com.telefiles.app.data.FolderItem
 import com.telefiles.app.data.TelegramLimits
 import com.telefiles.app.data.formatBytes
 import com.telefiles.app.data.formatCount
@@ -81,6 +85,11 @@ import com.telefiles.app.ui.theme.ThemeMode
 fun SettingsScreen(
     state: TelefilesUiState,
     onSelectTheme: (ThemeMode) -> Unit,
+    onToggleBiometricAppLock: (Boolean) -> Unit,
+    onUnlockHiddenFolders: () -> Unit,
+    onLockHiddenFolders: () -> Unit,
+    onOpenHiddenFolder: (String) -> Unit,
+    onUnhideFolder: (FolderItem) -> Unit,
     onScanDeviceFolders: () -> Unit,
     onToggleDeviceFolderApproved: (DeviceFolderBackupStatus, Boolean) -> Unit,
     onBackupApprovedFolders: (onlyBucketId: String?) -> Unit,
@@ -195,7 +204,173 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Device Picture Backup Scanner & Exact-Folder Approval
+        // 2. Privacy & Security Card (Biometric App Lock + Hidden Folders Vault)
+        item(key = "security_card") {
+            SettingsPanelCard {
+                Text("Privacy and security", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Spacer(Modifier.height(2.dp))
+                Text("Protect Telefiles and hidden folders with biometrics", fontSize = 13.sp, color = c.textMuted)
+                Spacer(Modifier.height(14.dp))
+
+                // Biometric App Lock row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = c.surfacePill,
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Biometric app lock", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
+                            Text("Fingerprint, face unlock, or screen PIN", fontSize = 12.sp, color = c.textMuted)
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = state.biometricAppLockEnabled,
+                        onCheckedChange = onToggleBiometricAppLock,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = c.accent,
+                            uncheckedThumbColor = if (c.isDark) Color(0xFF94949E) else Color(0xFF71717A),
+                            uncheckedTrackColor = c.surfacePill,
+                            uncheckedBorderColor = c.borderStrong,
+                        ),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = c.border, thickness = 1.dp)
+                Spacer(Modifier.height(14.dp))
+
+                // Hidden Folders Vault section
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (state.hiddenUnlocked) c.mintSoft else c.surfacePill,
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (state.hiddenUnlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = if (state.hiddenUnlocked) c.success else c.textPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Hidden folders", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
+                            Text(
+                                text = when {
+                                    state.hiddenFolderCount == 0 -> "Hide any folder from its menu or long-press"
+                                    state.hiddenUnlocked -> "${formatCount(state.hiddenFolderCount, "folder")} unlocked"
+                                    else -> "${formatCount(state.hiddenFolderCount, "folder")} locked"
+                                },
+                                style = TextStyle(
+                                    fontSize = 12.sp,
+                                    color = if (state.hiddenUnlocked) c.mintText else c.textMuted,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                if (state.hiddenUnlocked) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.hiddenFolders.forEach { folder ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = c.surfaceMuted,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(folder.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = "${formatCount(folder.fileCount, "file")} · ${formatBytes(folder.totalBytes)}",
+                                            style = TextStyle(fontSize = 12.sp, color = c.textMuted, fontFeatureSettings = "tnum"),
+                                        )
+                                    }
+                                    TextButton(onClick = { onOpenHiddenFolder(folder.id) }) {
+                                        Text("Open", fontSize = 12.sp, color = c.textPrimary, fontWeight = FontWeight.Medium)
+                                    }
+                                    TextButton(onClick = { onUnhideFolder(folder) }) {
+                                        Text("Unhide", fontSize = 12.sp, color = c.accent, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                        }
+                        Surface(
+                            onClick = onLockHiddenFolders,
+                            shape = RoundedCornerShape(999.dp),
+                            color = c.surfacePill,
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("Lock hidden folders", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        onClick = onUnlockHiddenFolders,
+                        shape = RoundedCornerShape(999.dp),
+                        color = c.surfacePill,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (state.hiddenFolderCount > 0) "Unlock hidden folders (${state.hiddenFolderCount})" else "Unlock hidden folders",
+                                style = TextStyle(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = c.textPrimary,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Device Picture Backup Scanner & Exact-Folder Approval
         item(key = "device_backup_card") {
             SettingsPanelCard {
                 Row(
@@ -245,7 +420,7 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) {
-                        Text("Check unbacked-up pictures", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Check unbacked-up pictures", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.primaryButtonText)
                     }
                 } else if (state.scanningDeviceFolders) {
                     Row(
@@ -360,13 +535,14 @@ fun SettingsScreen(
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.fillMaxWidth().height(48.dp),
                             ) {
-                                Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Backup, contentDescription = null, tint = c.primaryButtonText, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "Back up approved (${formatCount(approvedPendingTotal, "picture")})",
                                     style = TextStyle(
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
+                                        color = c.primaryButtonText,
                                         fontFeatureSettings = "tnum",
                                     ),
                                 )
@@ -922,7 +1098,7 @@ private fun UpdatesStatusBody(
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(999.dp),
                 ) {
-                    Text("Download and install ${updateInfo.versionTag}", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Download and install ${updateInfo.versionTag}", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.primaryButtonText)
                 }
             }
 

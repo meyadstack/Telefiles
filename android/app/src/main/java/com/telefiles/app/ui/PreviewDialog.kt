@@ -235,12 +235,12 @@ fun PreviewDialog(
                     }
                     Button(
                         onClick = { onDownload(activeFile) },
-                        colors = ButtonDefaults.buttonColors(containerColor = TelefilesBlue, contentColor = Color.White),
-                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5F5F7), contentColor = Color(0xFF111114)),
+                        shape = RoundedCornerShape(999.dp),
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = Color(0xFF111114), modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Save", fontSize = 12.sp)
+                        Text("Save", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111114))
                     }
                 }
             }
@@ -463,21 +463,21 @@ private fun PreviewPageContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = onDownload,
-                        colors = ButtonDefaults.buttonColors(containerColor = TelefilesBlue, contentColor = Color.White),
-                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5F5F7), contentColor = Color(0xFF111114)),
+                        shape = RoundedCornerShape(999.dp),
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = Color(0xFF111114), modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Download")
+                        Text("Download", fontWeight = FontWeight.SemiBold, color = Color(0xFF111114))
                     }
                     Button(
                         onClick = onShare,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B), contentColor = Color.White),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(999.dp),
                     ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Share")
+                        Text("Share", fontWeight = FontWeight.Medium, color = Color.White)
                     }
                 }
             }

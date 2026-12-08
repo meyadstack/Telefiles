@@ -1,14 +1,16 @@
 package com.telefiles.app.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Upload
@@ -67,8 +71,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +84,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.telefiles.app.data.BreadcrumbItem
+import com.telefiles.app.data.FileCategoryFilter
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.data.TdLibManager
@@ -97,6 +104,7 @@ private data class DriveFolderSnapshot(
     val files: List<FileItem>,
     val syncing: Boolean,
     val searchQuery: String,
+    val category: FileCategoryFilter,
 )
 
 @Composable
@@ -106,11 +114,15 @@ fun DriveScreen(
     onNavigateFolder: (String?) -> Unit,
     onOpenFolderGallery: (String) -> Unit,
     onSearchChange: (String) -> Unit,
+    onSelectCategory: (FileCategoryFilter) -> Unit,
+    onToggleSelectFolder: (String) -> Unit,
+    onToggleSelectFile: (String) -> Unit,
     onPreviewFile: (FileItem, List<FileItem>) -> Unit,
     onDownloadFile: (FileItem) -> Unit,
     onShareFile: (FileItem) -> Unit,
     onRenameFolder: (FolderItem) -> Unit,
     onMoveFolder: (FolderItem) -> Unit,
+    onToggleHideFolder: (FolderItem, Boolean) -> Unit,
     onDeleteFolder: (FolderItem) -> Unit,
     onRenameFile: (FileItem) -> Unit,
     onMoveFile: (FileItem) -> Unit,
@@ -119,6 +131,7 @@ fun DriveScreen(
     onUploadFolderClick: () -> Unit,
 ) {
     val c = LocalTelefilesColors.current
+    val haptic = LocalHapticFeedback.current
     val user = state.user
     val maxLimitLabel = TelegramLimits.formatLimitLabel(user?.maxFileSizeBytes ?: TelegramLimits.STANDARD_MAX_BYTES)
     val snapshot = DriveFolderSnapshot(
@@ -129,15 +142,15 @@ fun DriveScreen(
         files = state.files,
         syncing = state.syncing,
         searchQuery = state.searchQuery,
+        category = state.fileCategoryFilter,
     )
 
     Column(modifier = Modifier.fillMaxSize().background(c.canvas)) {
-        // Show compact breadcrumb bar only when nested inside a folder
         if (state.breadcrumbs.size > 1) {
             BreadcrumbRow(breadcrumbs = state.breadcrumbs, onNavigate = onNavigateFolder)
         }
 
-        // Brainly-style borderless floating pill search bar
+        // Borderless floating pill search bar
         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
@@ -166,6 +179,13 @@ fun DriveScreen(
                 )
             }
         }
+
+        // Horizontal scrollable File Category Filter Pills
+        CategoryFilterRow(
+            selected = state.fileCategoryFilter,
+            counts = state.categoryCounts,
+            onSelect = onSelectCategory,
+        )
 
         AnimatedContent(
             targetState = snapshot,
@@ -202,31 +222,29 @@ fun DriveScreen(
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = if (page.searchQuery.isNotBlank()) "No matching results" else "${page.folderName} is empty",
+                        text = when {
+                            page.searchQuery.isNotBlank() -> "No matching results"
+                            page.category != FileCategoryFilter.ALL -> "No ${page.category.label.lowercase()} here"
+                            else -> "${page.folderName} is empty"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = c.textPrimary,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Upload files or an entire folder up to $maxLimitLabel per file",
+                        text = if (page.category != FileCategoryFilter.ALL) {
+                            "Try another category or upload ${page.category.label.lowercase()} into this folder"
+                        } else {
+                            "Upload files or an entire folder up to $maxLimitLabel per file"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.textMuted,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(20.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(
-                            onClick = onUploadFolderClick,
-                            border = BorderStroke(1.dp, c.borderStrong),
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.height(44.dp),
-                        ) {
-                            Icon(Icons.Rounded.DriveFolderUpload, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Folder", color = c.textPrimary, fontWeight = FontWeight.Medium)
-                        }
+                    if (page.category != FileCategoryFilter.ALL) {
                         Button(
-                            onClick = onUploadClick,
+                            onClick = { onSelectCategory(FileCategoryFilter.ALL) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = c.primaryButtonBg,
                                 contentColor = c.primaryButtonText,
@@ -234,9 +252,33 @@ fun DriveScreen(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.height(44.dp),
                         ) {
-                            Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Upload files", fontWeight = FontWeight.Medium)
+                            Text("Show all files", color = c.primaryButtonText, fontWeight = FontWeight.Medium)
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton(
+                                onClick = onUploadFolderClick,
+                                border = BorderStroke(1.dp, c.borderStrong),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.height(44.dp),
+                            ) {
+                                Icon(Icons.Rounded.DriveFolderUpload, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Folder", color = c.textPrimary, fontWeight = FontWeight.Medium)
+                            }
+                            Button(
+                                onClick = onUploadClick,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = c.primaryButtonBg,
+                                    contentColor = c.primaryButtonText,
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.height(44.dp),
+                            ) {
+                                Icon(Icons.Rounded.Upload, contentDescription = null, tint = c.primaryButtonText, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Upload files", color = c.primaryButtonText, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
@@ -245,7 +287,7 @@ fun DriveScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .navigationBarsPadding(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 156.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 156.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (page.folders.isNotEmpty()) {
@@ -275,7 +317,6 @@ fun DriveScreen(
                             }
                         }
 
-                        // Brainly-style 2-column elevated white bento folder grid
                         val folderRows = page.folders.chunked(2)
                         items(
                             count = folderRows.size,
@@ -289,13 +330,27 @@ fun DriveScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 rowFolders.forEach { folder ->
+                                    val isSelected = folder.id in state.selectedFolderIds
                                     FolderBentoCard(
                                         folder = folder,
+                                        selectionMode = state.isSelectionMode,
+                                        selected = isSelected,
                                         modifier = Modifier.weight(1f),
-                                        onClick = { onNavigateFolder(folder.id) },
+                                        onClick = {
+                                            if (state.isSelectionMode) {
+                                                onToggleSelectFolder(folder.id)
+                                            } else {
+                                                onNavigateFolder(folder.id)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onToggleSelectFolder(folder.id)
+                                        },
                                         onOpenGallery = { onOpenFolderGallery(folder.id) },
                                         onRename = { onRenameFolder(folder) },
                                         onMove = { onMoveFolder(folder) },
+                                        onToggleHide = { onToggleHideFolder(folder, !folder.isHidden) },
                                         onDelete = { onDeleteFolder(folder) },
                                     )
                                 }
@@ -315,7 +370,7 @@ fun DriveScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Files",
+                                    text = if (page.category == FileCategoryFilter.ALL) "Files" else page.category.label,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = c.textPrimary,
@@ -331,11 +386,24 @@ fun DriveScreen(
                             }
                         }
                         items(page.files, key = { "file_${it.id}" }) { file ->
+                            val isSelected = file.id in state.selectedFileIds
                             FileRowCard(
                                 file = file,
                                 tdlib = tdlib,
+                                selectionMode = state.isSelectionMode,
+                                selected = isSelected,
                                 modifier = Modifier.animateItem(),
-                                onClick = { onPreviewFile(file, page.files) },
+                                onClick = {
+                                    if (state.isSelectionMode) {
+                                        onToggleSelectFile(file.id)
+                                    } else {
+                                        onPreviewFile(file, page.files)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleSelectFile(file.id)
+                                },
                                 onDownload = { onDownloadFile(file) },
                                 onShare = { onShareFile(file) },
                                 onRename = { onRenameFile(file) },
@@ -345,6 +413,90 @@ fun DriveScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryFilterRow(
+    selected: FileCategoryFilter,
+    counts: Map<FileCategoryFilter, Int>,
+    onSelect: (FileCategoryFilter) -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    val visibleCategories = remember(counts) {
+        FileCategoryFilter.entries.filter { cat ->
+            cat == FileCategoryFilter.ALL ||
+                cat == FileCategoryFilter.IMAGE ||
+                cat == FileCategoryFilter.VIDEO ||
+                cat == FileCategoryFilter.DOCUMENT ||
+                cat == FileCategoryFilter.AUDIO ||
+                cat == FileCategoryFilter.ARCHIVE ||
+                (counts[cat] ?: 0) > 0
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        visibleCategories.forEach { cat ->
+            val isSelected = selected == cat
+            val count = counts[cat] ?: 0
+            val bg by animateColorAsState(
+                targetValue = if (isSelected) c.primaryButtonBg else c.surface,
+                animationSpec = tween(200, easing = TelefilesMotion.SmoothOut),
+                label = "cat_bg_${cat.key}",
+            )
+            val fg by animateColorAsState(
+                targetValue = if (isSelected) c.primaryButtonText else c.textSecondary,
+                animationSpec = tween(200, easing = TelefilesMotion.SmoothOut),
+                label = "cat_fg_${cat.key}",
+            )
+            val labelText = if (cat == FileCategoryFilter.ALL || count == 0) cat.label else "${cat.label} · $count"
+
+            Surface(
+                onClick = { onSelect(cat) },
+                shape = RoundedCornerShape(999.dp),
+                color = bg,
+                shadowElevation = if (!isSelected && !c.isDark) 1.dp else 0.dp,
+                border = if (isSelected) null else BorderStroke(1.dp, c.border),
+            ) {
+                Text(
+                    text = labelText,
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = fg,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SelectionCheckBadge(
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalTelefilesColors.current
+    Surface(
+        shape = CircleShape,
+        color = if (selected) c.accent else c.surface.copy(alpha = 0.88f),
+        border = if (selected) null else BorderStroke(1.5.dp, c.borderStrong),
+        modifier = modifier.size(24.dp),
+    ) {
+        if (selected) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(15.dp))
             }
         }
     }
@@ -452,14 +604,19 @@ fun BreadcrumbRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderBentoCard(
     folder: FolderItem,
+    selectionMode: Boolean,
+    selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onOpenGallery: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
+    onToggleHide: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val c = LocalTelefilesColors.current
@@ -469,11 +626,16 @@ private fun FolderBentoCard(
     Surface(
         modifier = modifier
             .pressScale(interactionSource, pressedScale = 0.98f)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         shape = RoundedCornerShape(22.dp),
-        color = c.surface,
+        color = if (selected) c.accentSoft else c.surface,
         shadowElevation = if (c.isDark) 0.dp else 2.dp,
-        border = BorderStroke(1.dp, c.border),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) c.accent else c.border),
     ) {
         Column(
             modifier = Modifier
@@ -487,38 +649,47 @@ private fun FolderBentoCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = c.surfacePill,
+                    color = if (selected) c.surface else c.surfacePill,
                     modifier = Modifier.size(40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.Folder,
+                            imageVector = if (folder.isHidden) Icons.Rounded.Lock else Icons.Rounded.Folder,
                             contentDescription = null,
-                            tint = c.textPrimary,
+                            tint = if (folder.isHidden) c.accent else c.textPrimary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
                 }
-                Box {
-                    Surface(
-                        onClick = { menuOpen = true },
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "Folder actions", tint = c.textMuted, modifier = Modifier.size(20.dp))
+                if (selectionMode) {
+                    SelectionCheckBadge(selected = selected)
+                } else {
+                    Box {
+                        Surface(
+                            onClick = { menuOpen = true },
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.MoreHoriz, contentDescription = "Folder actions", tint = c.textMuted, modifier = Modifier.size(20.dp))
+                            }
                         }
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                        containerColor = c.surface,
-                    ) {
-                        DropdownMenuItem(text = { Text("Open in Gallery", color = c.textPrimary) }, onClick = { menuOpen = false; onOpenGallery() })
-                        DropdownMenuItem(text = { Text("Rename", color = c.textPrimary) }, onClick = { menuOpen = false; onRename() })
-                        DropdownMenuItem(text = { Text("Move to folder", color = c.textPrimary) }, onClick = { menuOpen = false; onMove() })
-                        DropdownMenuItem(text = { Text("Delete", color = c.danger) }, onClick = { menuOpen = false; onDelete() })
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            containerColor = c.surface,
+                        ) {
+                            DropdownMenuItem(text = { Text("Open in Gallery", color = c.textPrimary) }, onClick = { menuOpen = false; onOpenGallery() })
+                            DropdownMenuItem(text = { Text("Select", color = c.textPrimary) }, onClick = { menuOpen = false; onLongClick() })
+                            DropdownMenuItem(text = { Text("Rename", color = c.textPrimary) }, onClick = { menuOpen = false; onRename() })
+                            DropdownMenuItem(text = { Text("Move to folder", color = c.textPrimary) }, onClick = { menuOpen = false; onMove() })
+                            DropdownMenuItem(
+                                text = { Text(if (folder.isHidden) "Unhide folder" else "Hide folder", color = c.accent) },
+                                onClick = { menuOpen = false; onToggleHide() },
+                            )
+                            DropdownMenuItem(text = { Text("Delete", color = c.danger) }, onClick = { menuOpen = false; onDelete() })
+                        }
                     }
                 }
             }
@@ -535,6 +706,7 @@ private fun FolderBentoCard(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = buildString {
+                    if (folder.isHidden) append("Hidden · ")
                     append(formatCount(folder.fileCount, "file"))
                     if (folder.totalBytes > 0) append(" · ${formatBytes(folder.totalBytes)}")
                 },
@@ -548,11 +720,14 @@ private fun FolderBentoCard(
             )
 
             Spacer(Modifier.height(14.dp))
-            // Brainly iOS signature quiet soft-gray in-card pill action
             Surface(
-                onClick = if (folder.mediaCount > 0) onOpenGallery else onClick,
+                onClick = {
+                    if (selectionMode) onClick()
+                    else if (folder.mediaCount > 0) onOpenGallery()
+                    else onClick()
+                },
                 shape = RoundedCornerShape(999.dp),
-                color = c.surfacePill,
+                color = if (selected) c.surface else c.surfacePill,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(36.dp),
@@ -573,12 +748,16 @@ private fun FolderBentoCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRowCard(
     file: FileItem,
     tdlib: TdLibManager,
+    selectionMode: Boolean,
+    selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onDownload: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
@@ -593,11 +772,16 @@ private fun FileRowCard(
         modifier = modifier
             .fillMaxWidth()
             .pressScale(interactionSource, pressedScale = 0.985f)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         shape = RoundedCornerShape(18.dp),
-        color = c.surface,
+        color = if (selected) c.accentSoft else c.surface,
         shadowElevation = if (c.isDark) 0.dp else 1.dp,
-        border = BorderStroke(1.dp, c.border),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) c.accent else c.border),
     ) {
         Row(
             modifier = Modifier
@@ -605,6 +789,11 @@ private fun FileRowCard(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (selectionMode) {
+                SelectionCheckBadge(selected = selected)
+                Spacer(Modifier.width(10.dp))
+            }
+
             TelegramThumbImage(
                 file = file,
                 tdlib = tdlib,
@@ -627,6 +816,7 @@ private fun FileRowCard(
                 val dateLabel = formatDateTimeShort(file.effectiveTimestampMs)
                 Text(
                     text = buildString {
+                        if (!file.folderNameHint.isNullOrBlank()) append("${file.folderNameHint} · ")
                         append(formatBytes(file.size))
                         if (dateLabel.isNotBlank()) append(" · $dateLabel")
                     },
@@ -640,40 +830,43 @@ private fun FileRowCard(
                 )
             }
 
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                onClick = onDownload,
-                shape = CircleShape,
-                color = c.surfacePill,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Download, contentDescription = "Download ${file.name}", tint = c.textPrimary, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            Spacer(Modifier.width(6.dp))
-            Box {
+            if (!selectionMode) {
+                Spacer(Modifier.width(8.dp))
                 Surface(
-                    onClick = { menuOpen = true },
+                    onClick = onDownload,
                     shape = CircleShape,
                     color = c.surfacePill,
                     modifier = Modifier.size(36.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "File actions", tint = c.textMuted, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = "Download ${file.name}", tint = c.textPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    containerColor = c.surface,
-                ) {
-                    DropdownMenuItem(text = { Text("Share", color = c.textPrimary) }, onClick = { menuOpen = false; onShare() })
-                    DropdownMenuItem(text = { Text("Download", color = c.textPrimary) }, onClick = { menuOpen = false; onDownload() })
-                    DropdownMenuItem(text = { Text("Rename", color = c.textPrimary) }, onClick = { menuOpen = false; onRename() })
-                    DropdownMenuItem(text = { Text("Move to folder", color = c.textPrimary) }, onClick = { menuOpen = false; onMove() })
-                    DropdownMenuItem(text = { Text("Delete", color = c.danger) }, onClick = { menuOpen = false; onDelete() })
+
+                Spacer(Modifier.width(6.dp))
+                Box {
+                    Surface(
+                        onClick = { menuOpen = true },
+                        shape = CircleShape,
+                        color = c.surfacePill,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "File actions", tint = c.textMuted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        containerColor = c.surface,
+                    ) {
+                        DropdownMenuItem(text = { Text("Select", color = c.textPrimary) }, onClick = { menuOpen = false; onLongClick() })
+                        DropdownMenuItem(text = { Text("Share", color = c.textPrimary) }, onClick = { menuOpen = false; onShare() })
+                        DropdownMenuItem(text = { Text("Download", color = c.textPrimary) }, onClick = { menuOpen = false; onDownload() })
+                        DropdownMenuItem(text = { Text("Rename", color = c.textPrimary) }, onClick = { menuOpen = false; onRename() })
+                        DropdownMenuItem(text = { Text("Move to folder", color = c.textPrimary) }, onClick = { menuOpen = false; onMove() })
+                        DropdownMenuItem(text = { Text("Delete", color = c.danger) }, onClick = { menuOpen = false; onDelete() })
+                    }
                 }
             }
         }

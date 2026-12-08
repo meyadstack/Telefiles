@@ -172,6 +172,16 @@ data class StorageStats(
     val videoCount: Int = 0,
 )
 
+enum class FileCategoryFilter(val key: String, val label: String) {
+    ALL("all", "All"),
+    IMAGE("image", "Photos"),
+    VIDEO("video", "Videos"),
+    DOCUMENT("document", "Documents"),
+    AUDIO("audio", "Audio"),
+    ARCHIVE("archive", "Archives"),
+    OTHER("other", "Other"),
+}
+
 @Serializable
 data class StoredFolderRecord(
     val id: String,
@@ -179,6 +189,7 @@ data class StoredFolderRecord(
     val parentId: String? = null,
     val createdAt: String = "",
     val updatedAt: String = "",
+    val isHidden: Boolean = false,
 )
 
 @Serializable
@@ -215,6 +226,7 @@ data class FolderItem(
     val subfolderCount: Int = 0,
     val mediaCount: Int = 0,
     val totalBytes: Long = 0L,
+    val isHidden: Boolean = false,
 )
 
 data class BreadcrumbItem(
@@ -236,6 +248,7 @@ data class FileItem(
     val updatedAt: String = "",
     val takenAt: String? = null,
     val effectiveTimestampMs: Long = resolveEffectiveTimestampMs(takenAt, name, createdAt),
+    val folderNameHint: String? = null,
 )
 
 data class GalleryFolderSummary(
@@ -247,6 +260,7 @@ data class GalleryFolderSummary(
     val mediaCount: Int = 0,
     val totalBytes: Long = 0L,
     val previewFiles: List<FileItem> = emptyList(),
+    val isHidden: Boolean = false,
 )
 
 data class TelegramApiCreds(

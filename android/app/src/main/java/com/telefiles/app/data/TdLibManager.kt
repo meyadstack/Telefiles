@@ -647,6 +647,162 @@ class TdLibManager private constructor(private val appContext: Context) {
         saveCloudIndexLocked(updated)
     }
 
+    // --- Hidden Folders & Multi-Select Batch Operations ---
+    suspend fun setFoldersHidden(folderIds: Set<String>, hidden: Boolean) = indexMutex.withLock {
+        if (folderIds.isEmpty()) return@withLock
+        val current = _manifest.value
+        val now = Instant.now().toString()
+        val updated = current.copy(
+            folders = current.folders.map { folder ->
+                if (folder.id in folderIds) folder.copy(isHidden = hidden, updatedAt = now) else folder
+            },
+        )
+        saveCloudIndexLocked(updated)
+    }
+
+    suspend fun moveItemsBatch(
+        folderIds: Set<String>,
+        fileIds: Set<String>,
+        targetParentId: String?,
+    ) = indexMutex.withLock {
+        if (folderIds.isEmpty() && fileIds.isEmpty()) return@withLock
+        val current = _manifest.value
+        val forbiddenTargets = mutableSetOf<String>()
+        for (fid in folderIds) {
+            forbiddenTargets.addAll(getDescendantFolderIds(fid, current.folders))
+        }
+        if (targetParentId != null && targetParentId in forbiddenTargets) {
+            throw TdLibException("Cannot move a folder into itself or one of its subfolders.")
+        }
+        val now = Instant.now().toString()
+        val updated = current.copy(
+            folders = current.folders.map { folder ->
+                if (folder.id in folderIds) folder.copy(parentId = targetParentId, updatedAt = now) else folder
+            },
+            files = current.files.map { file ->
+                if (file.id in fileIds) file.copy(folderId = targetParentId, updatedAt = now) else file
+            },
+        )
+        saveCloudIndexLocked(updated)
+    }
+
+    suspend fun deleteItemsBatch(
+        folderIds: Set<String>,
+        fileIds: Set<String>,
+    ): List<StoredFileRecord> = indexMutex.withLock {
+        if (folderIds.isEmpty() && fileIds.isEmpty()) return@withLock emptyList()
+        val current = _manifest.value
+        val allFolderIdsToDelete = mutableSetOf<String>()
+        for (fid in folderIds) {
+            allFolderIdsToDelete.addAll(getDescendantFolderIds(fid, current.folders))
+        }
+
+        val filesToDelete = current.files.filter { file ->
+            file.id in fileIds || (file.folderId != null && file.folderId in allFolderIdsToDelete)
+        }
+        val fileIdsToDelete = filesToDelete.map { it.id }.toSet()
+
+        val tdMsgIds = filesToDelete.map { it.telegramMessageId shl 20 }.distinct().toLongArray()
+        if (tdMsgIds.isNotEmpty() && storageChatId != 0L) {
+            for (chunk in tdMsgIds.toList().chunked(100)) {
+                runCatching { sendSuspend(TdApi.DeleteMessages(storageChatId, chunk.toLongArray(), true)) }
+            }
+        }
+        for (file in filesToDelete) {
+            localThumbCache.remove(file.telegramMessageId)?.let { runCatching { File(it).delete() } }
+        }
+
+        val updated = current.copy(
+            folders = current.folders.filterNot { it.id in allFolderIdsToDelete },
+            files = current.files.filterNot { it.id in fileIdsToDelete },
+        )
+        saveCloudIndexLocked(updated)
+        filesToDelete
+    }
+
+    suspend fun deleteDeviceCopiesForFiles(files: List<FileItem>): DeviceDeleteOutcome = withContext(Dispatchers.IO) {
+        if (files.isEmpty()) return@withContext DeviceDeleteOutcome.NothingOnDevice
+        if (files.size == 1) return@withContext deleteDeviceCopyForFile(files.first())
+
+        var deletedDirectCount = 0
+        val candidateUris = linkedSetOf<Uri>()
+        val collections = buildList {
+            add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+            }
+        }
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.SIZE} = ?"
+
+        for (file in files) {
+            @Suppress("DEPRECATION")
+            val legacyDownload = File(
+                File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Telefiles"),
+                file.name,
+            )
+            if (legacyDownload.exists() && legacyDownload.delete()) deletedDirectCount++
+
+            localUriPrefs.getString(file.id, null)?.let { raw ->
+                val parsed = Uri.parse(raw)
+                if (parsed.scheme == "content" && parsed.authority == MediaStore.AUTHORITY) {
+                    candidateUris.add(parsed)
+                } else {
+                    val ok = runCatching { appContext.contentResolver.delete(parsed, null, null) > 0 }.getOrDefault(false)
+                    if (ok) deletedDirectCount++
+                }
+            }
+            localUriPrefs.edit().remove(file.id).apply()
+
+            val args = arrayOf(file.name, file.size.toString())
+            for (collection in collections) {
+                runCatching {
+                    appContext.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                        while (cursor.moveToNext()) {
+                            candidateUris.add(ContentUris.withAppendedId(collection, cursor.getLong(idCol)))
+                        }
+                    }
+                }
+            }
+        }
+
+        val existingUris = candidateUris.filter { uri ->
+            runCatching {
+                appContext.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use {
+                    it.moveToFirst()
+                } ?: false
+            }.getOrDefault(false)
+        }
+
+        if (existingUris.isEmpty()) {
+            return@withContext if (deletedDirectCount > 0) DeviceDeleteOutcome.DeletedDirectly(deletedDirectCount)
+            else DeviceDeleteOutcome.NothingOnDevice
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val remaining = mutableListOf<Uri>()
+            for (uri in existingUris) {
+                val deleted = runCatching { appContext.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+                if (deleted) deletedDirectCount++ else remaining.add(uri)
+            }
+            if (remaining.isNotEmpty()) {
+                val pendingIntent = MediaStore.createDeleteRequest(appContext.contentResolver, remaining)
+                return@withContext DeviceDeleteOutcome.NeedsSystemConfirmation(pendingIntent.intentSender, remaining.size)
+            }
+            return@withContext DeviceDeleteOutcome.DeletedDirectly(deletedDirectCount)
+        } else {
+            for (uri in existingUris) {
+                if (runCatching { appContext.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)) {
+                    deletedDirectCount++
+                }
+            }
+            return@withContext if (deletedDirectCount > 0) DeviceDeleteOutcome.DeletedDirectly(deletedDirectCount)
+            else DeviceDeleteOutcome.NothingOnDevice
+        }
+    }
+
     // --- Device Copy Removal Support (Delete from Device option) ---
     fun recordDeviceUri(fileId: String, uri: Uri) {
         localUriPrefs.edit().putString(fileId, uri.toString()).apply()
@@ -1119,6 +1275,14 @@ class TdLibManager private constructor(private val appContext: Context) {
         return set
     }
 
+    fun getHiddenFolderSubtreeIds(folders: List<StoredFolderRecord>): Set<String> {
+        val hiddenIds = mutableSetOf<String>()
+        for (f in folders) {
+            if (f.isHidden) hiddenIds.addAll(getDescendantFolderIds(f.id, folders))
+        }
+        return hiddenIds
+    }
+
     fun enrichFolder(rec: StoredFolderRecord, m: CloudIndexManifest): FolderItem {
         val subIds = getDescendantFolderIds(rec.id, m.folders)
         var fileCount = 0
@@ -1142,6 +1306,7 @@ class TdLibManager private constructor(private val appContext: Context) {
             subfolderCount = subfolderCount,
             mediaCount = mediaCount,
             totalBytes = totalBytes,
+            isHidden = rec.isHidden,
         )
     }
 

@@ -4,7 +4,12 @@
 
 All files are stored uncompressed inside your private `Telefiles Cloud` Telegram channel, with nested folders and metadata synced via a pinned `telefiles-index.json` manifest.
 
-## Features (v2.3.0)
+## Features (v2.4.0)
+
+- **Multi-Select for Photos, Files & Folders**: Long-press any folder, album, photo, or file to enter selection mode, select all, and batch **Move**, **Hide / Unhide**, **Download**, **Share** (multi-item Android share sheet), or **Delete** (with optional local device removal).
+- **Biometric App Lock & Hidden Folders Vault**: Lock the entire app with fingerprint, face unlock, or device PIN via AndroidX `BiometricPrompt`, and hide private folders (plus nested subfolders & photos) from Files, Gallery, Search, and Category Filters until unlocked. Auto-relocks when you leave the app.
+- **File Category Filter Pills**: Filter your Files tab instantly by **All**, **Photos**, **Videos**, **Documents**, **Audio**, **Archives**, and **Other** with live tabular counts and folder breadcrumbs.
+- **New Adaptive Telefiles App Icon & Crisp Theme Typography**: Redesigned obsidian-and-cobalt folder vault launcher icon (with Material You monochrome support) and theme-safe typography across Light, Dark, and System modes.
 
 - **100% Serverless (Direct MTProto via TDLib)**: Connects natively from Android to Telegram (`com.github.tdlibx:td:1.8.56`) with zero intermediary server.
 - **Smooth Motion & Light/Dark/System Themes**: Fluid directional folder & tab transitions, animated Light/Dark color themes, spring press feedback, image crossfades, and hierarchical Back button navigation inside folders.
@@ -21,7 +26,7 @@ All files are stored uncompressed inside your private `Telefiles Cloud` Telegram
 
 ## Download & Install
 
-Grab the latest **`Telefiles-v2.3.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
+Grab the latest **`Telefiles-v2.4.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
 
 ## Build from Source
 
