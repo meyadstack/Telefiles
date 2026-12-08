@@ -10,6 +10,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
 data class AutoUploadSettings(
@@ -67,7 +69,6 @@ class AutoUploadPrefs(context: Context) {
     fun markUploaded(mediaId: Long) {
         val existing = prefs.getStringSet(KEY_UPLOADED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
         if (existing.add(mediaId.toString())) {
-            // Keep bounded to most recent 2,000 IDs
             val trimmed = if (existing.size > 2000) {
                 existing.mapNotNull { it.toLongOrNull() }.sortedDescending().take(2000).map { it.toString() }.toSet()
             } else {
@@ -134,13 +135,23 @@ class AutoUploadWorker(
         val settings = prefs.getSettings()
         if (!settings.enabled) return Result.success()
 
-        val api = TelefilesApi(applicationContext)
-        val user = runCatching { api.me().user }.getOrNull()
-        if (user == null) {
+        val tdlib = TdLibManager.getInstance(applicationContext)
+        tdlib.startIfConfigured()
+
+        // Wait up to 20s for TDLib session & cloud index to become ready
+        val ready = withTimeoutOrNull(20_000L) {
+            while (tdlib.userProfile.value == null || !tdlib.indexLoaded.value) {
+                delay(250)
+            }
+            true
+        } ?: false
+
+        val user = tdlib.userProfile.value
+        if (!ready || user == null) {
             return Result.success()
         }
 
-        val targetFolderId = ensureTargetFolder(api, prefs, settings)
+        val targetFolderId = ensureTargetFolder(tdlib, prefs, settings)
         val sinceSec = settings.sinceEpochSec
 
         val projection = arrayOf(
@@ -173,24 +184,28 @@ class AutoUploadWorker(
             }
         }
 
-        for (mediaId in pendingIds.take(25)) {
+        var uploadedAny = false
+        for (mediaId in pendingIds.take(20)) {
             val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId)
-            val uploaded = runCatching {
-                api.uploadUri(
+            val ok = runCatching {
+                tdlib.uploadUri(
                     uri = contentUri,
                     folderId = targetFolderId,
-                    maxFileSizeBytes = user.maxFileSizeBytes,
-                    isPremium = user.isPremium,
+                    saveIndexImmediately = false,
                     onProgress = {},
                 )
             }.isSuccess
 
-            if (uploaded) {
+            if (ok) {
                 prefs.markUploaded(mediaId)
+                uploadedAny = true
             }
         }
 
-        // Re-arm ContentUri watcher for the next incoming picture
+        if (uploadedAny) {
+            runCatching { tdlib.flushCloudIndex() }
+        }
+
         if (prefs.getSettings().enabled) {
             AutoUploadScheduler.scheduleMediaObserver(applicationContext)
         }
@@ -198,22 +213,21 @@ class AutoUploadWorker(
     }
 
     private suspend fun ensureTargetFolder(
-        api: TelefilesApi,
+        tdlib: TdLibManager,
         prefs: AutoUploadPrefs,
         settings: AutoUploadSettings,
     ): String? {
         if (!settings.targetFolderId.isNullOrBlank()) {
             return settings.targetFolderId
         }
-        val tree = runCatching { api.getFolderTree().folders }.getOrDefault(emptyList())
-        val existing = tree.firstOrNull {
+        val existing = tdlib.manifest.value.folders.firstOrNull {
             it.parentId == null && it.name.equals("Camera Uploads", ignoreCase = true)
         }
         if (existing != null) {
             prefs.setTargetFolder(existing.id, existing.name)
             return existing.id
         }
-        val created = runCatching { api.createFolder("Camera Uploads", null) }.getOrNull()
+        val created = runCatching { tdlib.createFolder("Camera Uploads", null) }.getOrNull()
         if (created != null) {
             prefs.setTargetFolder(created.id, created.name)
             return created.id

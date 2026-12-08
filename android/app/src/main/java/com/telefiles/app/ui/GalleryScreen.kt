@@ -47,15 +47,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.ImageLoader
-import coil.compose.AsyncImage
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.GalleryFolderSummary
+import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.formatBytes
 import com.telefiles.app.data.formatCount
 import com.telefiles.app.ui.theme.Slate200
@@ -67,8 +65,7 @@ import com.telefiles.app.ui.theme.TelefilesBlue
 @Composable
 fun GalleryScreen(
     state: TelefilesUiState,
-    imageLoader: ImageLoader,
-    thumbnailUrlProvider: (String) -> String,
+    tdlib: TdLibManager,
     onNavigateFolder: (String?) -> Unit,
     onOpenLightbox: (FileItem, List<FileItem>) -> Unit,
     onDownloadFile: (FileItem) -> Unit,
@@ -89,7 +86,7 @@ fun GalleryScreen(
     Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
         BreadcrumbRow(breadcrumbs = state.breadcrumbs, onNavigate = onNavigateFolder)
 
-        if (state.loadingContent && state.gallerySubfolders.isEmpty() && state.galleryMedia.isEmpty()) {
+        if (state.syncing && state.gallerySubfolders.isEmpty() && state.galleryMedia.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TelefilesBlue)
             }
@@ -101,24 +98,11 @@ fun GalleryScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Collections,
-                    contentDescription = null,
-                    tint = Slate200,
-                    modifier = Modifier.size(56.dp),
-                )
+                Icon(Icons.Rounded.Collections, contentDescription = null, tint = Slate200, modifier = Modifier.size(56.dp))
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "No photos or videos in $currentName",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Slate900,
-                )
+                Text("No photos or videos in $currentName", style = MaterialTheme.typography.titleMedium, color = Slate900)
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Create folders for albums or upload photos & videos here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Slate500,
-                )
+                Text("Create folders for albums or upload photos & videos here.", style = MaterialTheme.typography.bodyMedium, color = Slate500)
                 Spacer(Modifier.height(18.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onNewFolder, shape = RoundedCornerShape(10.dp)) {
@@ -136,25 +120,20 @@ fun GalleryScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item {
                     Column {
+                        Text("$currentName Gallery", style = MaterialTheme.typography.titleMedium, color = Slate900)
                         Text(
-                            text = "$currentName Gallery",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Slate900,
-                        )
-                        Text(
-                            text = "${formatCount(state.gallerySubfolders.size, "folder album")} · ${formatCount(state.galleryMedia.size, "media item")}",
+                            "${formatCount(state.gallerySubfolders.size, "folder album")} · ${formatCount(state.galleryMedia.size, "media item")}",
                             fontSize = 12.sp,
                             color = Slate500,
                         )
                     }
                 }
 
-                // Folder Albums (2-column grid rows)
                 if (state.gallerySubfolders.isNotEmpty()) {
                     item {
                         Text(
@@ -174,26 +153,21 @@ fun GalleryScreen(
                             rowAlbums.forEach { album ->
                                 FolderAlbumCard(
                                     album = album,
-                                    imageLoader = imageLoader,
-                                    thumbnailUrlProvider = thumbnailUrlProvider,
+                                    tdlib = tdlib,
                                     modifier = Modifier.weight(1f),
                                     onClick = { onNavigateFolder(album.id) },
                                 )
                             }
-                            if (rowAlbums.size == 1) {
-                                Spacer(Modifier.weight(1f))
-                            }
+                            if (rowAlbums.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
 
-                // Filter chips + Current folder media
                 if (state.galleryMedia.isNotEmpty()) {
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             FilterChip(
                                 selected = filter == "all",
@@ -223,17 +197,14 @@ fun GalleryScreen(
                             rowItems.forEach { media ->
                                 MediaTile(
                                     file = media,
-                                    imageLoader = imageLoader,
-                                    thumbnailUrl = thumbnailUrlProvider(media.id),
+                                    tdlib = tdlib,
                                     modifier = Modifier.weight(1f),
                                     onClick = { onOpenLightbox(media, filteredMedia) },
                                     onDownload = { onDownloadFile(media) },
                                     onShare = { onShareFile(media) },
                                 )
                             }
-                            repeat(3 - rowItems.size) {
-                                Spacer(Modifier.weight(1f))
-                            }
+                            repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -245,8 +216,7 @@ fun GalleryScreen(
 @Composable
 private fun FolderAlbumCard(
     album: GalleryFolderSummary,
-    imageLoader: ImageLoader,
-    thumbnailUrlProvider: (String) -> String,
+    tdlib: TdLibManager,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -266,39 +236,29 @@ private fun FolderAlbumCard(
                     .background(Slate50),
             ) {
                 when (covers.size) {
-                    0 -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = Slate200, modifier = Modifier.size(34.dp))
+                    0 -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = Slate200, modifier = Modifier.size(34.dp))
+                    }
+                    1 -> CoverSlot(covers[0], tdlib, Modifier.fillMaxSize())
+                    2 -> Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        CoverSlot(covers[0], tdlib, Modifier.weight(1f).fillMaxHeight())
+                        CoverSlot(covers[1], tdlib, Modifier.weight(1f).fillMaxHeight())
+                    }
+                    3 -> Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        CoverSlot(covers[0], tdlib, Modifier.weight(1f).fillMaxHeight())
+                        Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            CoverSlot(covers[1], tdlib, Modifier.weight(1f).fillMaxWidth())
+                            CoverSlot(covers[2], tdlib, Modifier.weight(1f).fillMaxWidth())
                         }
                     }
-                    1 -> {
-                        CoverSlot(covers[0], imageLoader, thumbnailUrlProvider, Modifier.fillMaxSize())
-                    }
-                    2 -> {
-                        Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            CoverSlot(covers[0], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxHeight())
-                            CoverSlot(covers[1], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxHeight())
+                    else -> Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            CoverSlot(covers[0], tdlib, Modifier.weight(1f).fillMaxHeight())
+                            CoverSlot(covers[1], tdlib, Modifier.weight(1f).fillMaxHeight())
                         }
-                    }
-                    3 -> {
-                        Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            CoverSlot(covers[0], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxHeight())
-                            Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                CoverSlot(covers[1], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxWidth())
-                                CoverSlot(covers[2], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxWidth())
-                            }
-                        }
-                    }
-                    else -> {
-                        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                CoverSlot(covers[0], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxHeight())
-                                CoverSlot(covers[1], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxHeight())
-                            }
-                            Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                CoverSlot(covers[2], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxHeight())
-                                CoverSlot(covers[3], imageLoader, thumbnailUrlProvider, Modifier.weight(1f).fillMaxHeight())
-                            }
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            CoverSlot(covers[2], tdlib, Modifier.weight(1f).fillMaxHeight())
+                            CoverSlot(covers[3], tdlib, Modifier.weight(1f).fillMaxHeight())
                         }
                     }
                 }
@@ -329,31 +289,16 @@ private fun FolderAlbumCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = formatBytes(album.totalBytes),
-                    fontSize = 11.sp,
-                    color = Slate500,
-                )
+                Text(formatBytes(album.totalBytes), fontSize = 11.sp, color = Slate500)
             }
         }
     }
 }
 
 @Composable
-private fun CoverSlot(
-    file: FileItem,
-    imageLoader: ImageLoader,
-    thumbnailUrlProvider: (String) -> String,
-    modifier: Modifier,
-) {
+private fun CoverSlot(file: FileItem, tdlib: TdLibManager, modifier: Modifier) {
     if (file.mediaKind == "image") {
-        AsyncImage(
-            model = thumbnailUrlProvider(file.id),
-            imageLoader = imageLoader,
-            contentDescription = file.name,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
+        TelegramThumbImage(file = file, tdlib = tdlib, modifier = modifier)
     } else {
         Box(modifier = modifier.background(Slate900), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -364,8 +309,7 @@ private fun CoverSlot(
 @Composable
 private fun MediaTile(
     file: FileItem,
-    imageLoader: ImageLoader,
-    thumbnailUrl: String,
+    tdlib: TdLibManager,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onDownload: () -> Unit,
@@ -379,13 +323,7 @@ private fun MediaTile(
             .clickable(onClick = onClick),
     ) {
         if (file.mediaKind == "image") {
-            AsyncImage(
-                model = thumbnailUrl,
-                imageLoader = imageLoader,
-                contentDescription = file.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            TelegramThumbImage(file = file, tdlib = tdlib, modifier = Modifier.fillMaxSize())
         } else {
             Box(
                 modifier = Modifier
@@ -401,7 +339,6 @@ private fun MediaTile(
             }
         }
 
-        // Quick share + download buttons
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -415,12 +352,7 @@ private fun MediaTile(
                 modifier = Modifier.size(26.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Share,
-                        contentDescription = "Share ${file.name}",
-                        tint = Color.White,
-                        modifier = Modifier.size(13.dp),
-                    )
+                    Icon(Icons.Rounded.Share, contentDescription = "Share ${file.name}", tint = Color.White, modifier = Modifier.size(13.dp))
                 }
             }
             Surface(
@@ -430,12 +362,7 @@ private fun MediaTile(
                 modifier = Modifier.size(26.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Download,
-                        contentDescription = "Download ${file.name}",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    Icon(Icons.Rounded.Download, contentDescription = "Download ${file.name}", tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
         }

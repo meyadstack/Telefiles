@@ -22,11 +22,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,18 +47,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.telefiles.app.data.FileItem
+import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.formatBytes
 import com.telefiles.app.ui.theme.Slate900
+import com.telefiles.app.ui.theme.TelefilesBlue
+import java.io.File
 
 @Composable
 fun PreviewDialog(
     file: FileItem,
     items: List<FileItem>,
-    imageLoader: ImageLoader,
-    streamUrlProvider: (String) -> String,
+    tdlib: TdLibManager,
     onSelect: (FileItem) -> Unit,
     onDownload: (FileItem) -> Unit,
     onShare: (FileItem) -> Unit,
@@ -68,6 +71,22 @@ fun PreviewDialog(
 
     var scale by remember(file.id) { mutableFloatStateOf(1f) }
     var offset by remember(file.id) { mutableStateOf(Offset.Zero) }
+    var localFile by remember(file.id) { mutableStateOf<File?>(null) }
+    var downloadProgress by remember(file.id) { mutableFloatStateOf(0f) }
+    var loadError by remember(file.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(file.id) {
+        if (file.mediaKind == "image") {
+            localFile = null
+            loadError = null
+            downloadProgress = 0.05f
+            try {
+                localFile = tdlib.downloadFileToLocalCache(file) { pct -> downloadProgress = pct }
+            } catch (e: Exception) {
+                loadError = e.message ?: "Failed to load image from Telegram"
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -78,7 +97,6 @@ fun PreviewDialog(
                 .fillMaxSize()
                 .background(Color(0xFF090D16)),
         ) {
-            // Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -101,12 +119,8 @@ fun PreviewDialog(
                     Text(
                         text = buildString {
                             append(formatBytes(file.size))
-                            if (file.width != null && file.height != null) {
-                                append(" · ${file.width}×${file.height}")
-                            }
-                            if (items.size > 1 && index >= 0) {
-                                append(" · ${index + 1}/${items.size}")
-                            }
+                            if (file.width != null && file.height != null) append(" · ${file.width}×${file.height}")
+                            if (items.size > 1 && index >= 0) append(" · ${index + 1}/${items.size}")
                         },
                         color = Color(0xFF94A3B8),
                         fontSize = 11.sp,
@@ -115,17 +129,13 @@ fun PreviewDialog(
                 IconButton(onClick = { onShare(file) }) {
                     Icon(Icons.Rounded.Share, contentDescription = "Share", tint = Color.White)
                 }
-                Button(
-                    onClick = { onDownload(file) },
-                    shape = RoundedCornerShape(8.dp),
-                ) {
+                Button(onClick = { onDownload(file) }, shape = RoundedCornerShape(8.dp)) {
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Download", fontSize = 12.sp)
+                    Text("Save", fontSize = 12.sp)
                 }
             }
 
-            // Main Media Area
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -133,27 +143,44 @@ fun PreviewDialog(
                 contentAlignment = Alignment.Center,
             ) {
                 if (file.mediaKind == "image") {
-                    AsyncImage(
-                        model = streamUrlProvider(file.id),
-                        imageLoader = imageLoader,
-                        contentDescription = file.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(file.id) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                                    scale = nextScale
-                                    offset = if (nextScale > 1f) offset + pan else Offset.Zero
-                                }
+                    when {
+                        localFile != null -> {
+                            AsyncImage(
+                                model = localFile,
+                                contentDescription = file.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(file.id) {
+                                        detectTransformGestures { _, pan, zoom, _ ->
+                                            val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                            scale = nextScale
+                                            offset = if (nextScale > 1f) offset + pan else Offset.Zero
+                                        }
+                                    }
+                                    .graphicsLayer(
+                                        scaleX = scale,
+                                        scaleY = scale,
+                                        translationX = offset.x,
+                                        translationY = offset.y,
+                                    ),
+                            )
+                        }
+                        loadError != null -> {
+                            Text(loadError!!, color = Color(0xFFFCA5A5), fontSize = 13.sp, modifier = Modifier.padding(24.dp))
+                        }
+                        else -> {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = TelefilesBlue)
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    "Loading from Telegram (${(downloadProgress * 100).toInt()}%)...",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp,
+                                )
                             }
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y,
-                            ),
-                    )
+                        }
+                    }
                 } else {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -165,32 +192,23 @@ fun PreviewDialog(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Icon(
-                                imageVector = fileKindIcon(file.mediaKind),
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(44.dp),
-                            )
+                            Icon(fileKindIcon(file.mediaKind), contentDescription = null, tint = Color.White, modifier = Modifier.size(44.dp))
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = file.name,
-                                color = Color.White,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 15.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Text(file.name, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "${file.mimeType} · ${formatBytes(file.size)}",
-                                color = Color(0xFF94A3B8),
-                                fontSize = 12.sp,
-                            )
+                            Text("${file.mimeType} · ${formatBytes(file.size)}", color = Color(0xFF94A3B8), fontSize = 12.sp)
                             Spacer(Modifier.height(18.dp))
-                            Button(onClick = { onDownload(file) }, shape = RoundedCornerShape(10.dp)) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Download Original")
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = { onDownload(file) }, shape = RoundedCornerShape(10.dp)) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Download")
+                                }
+                                Button(onClick = { onShare(file) }, shape = RoundedCornerShape(10.dp)) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Share")
+                                }
                             }
                         }
                     }

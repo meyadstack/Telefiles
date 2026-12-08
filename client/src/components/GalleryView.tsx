@@ -11,10 +11,10 @@ import {
   Upload,
 } from 'lucide-react';
 import type { FileItem, GalleryFolderSummary } from '../../../shared/types';
-import { api } from '../lib/api';
 import { entriesFromFileList, type UploadEntry } from '../lib/folderUpload';
 import { formatBytes, formatCount, formatDate } from '../lib/format';
 import { animateStaggerItems } from '../lib/motion';
+import { TelegramThumb } from './TelegramThumb';
 
 interface GalleryViewProps {
   currentFolderName: string;
@@ -23,6 +23,7 @@ interface GalleryViewProps {
   loading: boolean;
   onOpenFolder: (folderId: string) => void;
   onOpenLightbox: (file: FileItem, list: FileItem[]) => void;
+  onDownloadFile: (file: FileItem) => void;
   onShareFile: (file: FileItem) => void;
   onNewFolder: () => void;
   onEntriesSelected: (entries: UploadEntry[]) => void;
@@ -37,6 +38,7 @@ export function GalleryView({
   loading,
   onOpenFolder,
   onOpenLightbox,
+  onDownloadFile,
   onShareFile,
   onNewFolder,
   onEntriesSelected,
@@ -261,12 +263,7 @@ export function GalleryView({
                       className="media-tile group relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 cursor-pointer"
                     >
                       {item.mediaKind === 'image' ? (
-                        <img
-                          src={api.files.thumbnailUrl(item.id)}
-                          alt={item.name}
-                          loading="lazy"
-                          className="media-tile-img w-full h-full object-cover"
-                        />
+                        <TelegramThumb file={item} alt={item.name} className="media-tile-img w-full h-full object-cover" />
                       ) : (
                         <div className="w-full h-full bg-slate-900 flex flex-col items-center justify-center text-white relative">
                           <div className="w-11 h-11 rounded-full bg-white/15 border border-white/25 flex items-center justify-center">
@@ -300,15 +297,15 @@ export function GalleryView({
                         >
                           <Share2 className="w-3.5 h-3.5" />
                         </button>
-                        <a
-                          href={api.files.downloadUrl(item.id)}
-                          download={item.name}
+                        <button
+                          type="button"
+                          onClick={() => onDownloadFile(item)}
                           title={`Download ${item.name}`}
                           aria-label={`Download ${item.name}`}
-                          className="btn-press p-1.5 rounded-lg bg-slate-900/75 hover:bg-sky-600 text-white"
+                          className="btn-press p-1.5 rounded-lg bg-slate-900/75 hover:bg-sky-600 text-white cursor-pointer"
                         >
                           <Download className="w-3.5 h-3.5" />
-                        </a>
+                        </button>
                       </div>
 
                       {/* Bottom filename caption on hover */}
@@ -332,14 +329,7 @@ export function GalleryView({
 
 function AlbumTile({ file }: { file: FileItem }) {
   if (file.mediaKind === 'image') {
-    return (
-      <img
-        src={api.files.thumbnailUrl(file.id)}
-        alt=""
-        loading="lazy"
-        className="media-tile-img w-full h-full object-cover"
-      />
-    );
+    return <TelegramThumb file={file} className="media-tile-img w-full h-full object-cover" />;
   }
   return (
     <div className="w-full h-full bg-slate-800 flex items-center justify-center text-slate-200">

@@ -1,49 +1,38 @@
-# Telefiles — Telegram-Backed Cloud Storage (Web + Android)
+# Telefiles v2.0 — 100% Serverless Telegram Cloud Storage (Web + Kotlin Android)
 
-Multi-user personal cloud storage powered by Telegram MTProto (GramJS), Node.js/Express, SQLite, React + GSAP, and a native Kotlin Jetpack Compose Android app.
+Direct-to-Telegram personal cloud drive with **zero custom backend server**. Both the Web (PC) app and the native Kotlin Android app connect directly to Telegram MTProto, syncing folders, files, and folder-wise galleries automatically via your private `Telefiles Cloud` Telegram channel.
 
 ## Features
 
-- **Telegram Phone & QR Code Sign-In**: Authenticate via Telegram phone number (OTP + optional 2FA password) **or** scan a Telegram login QR code (`Settings → Devices → Link Desktop Device`) on both Web and Android.
-- **Private Telegram Channel Storage & Official File Limits**: Automatically creates (or reconnects to) a private `Telefiles Cloud` channel per account, keeping Saved Messages clean. Uploads preserve original quality (`forceDocument: true`) while enforcing Telegram's exact per-file limits client-side and server-side: **2 GB (2,000 MiB)** standard / **4 GB (4,000 MiB)** automatically detected for Telegram Premium accounts.
-- **Multi-File & Whole-Folder Uploads**: Upload multiple files at once or upload entire nested folders (via folder picker or drag-and-drop on Web; `OpenMultipleDocuments` + `OpenDocumentTree` on Android) with automatic nested subfolder reconstruction and live progress.
-- **Folder-Wise Gallery & Lightbox**: Browse photos and videos organized by folder albums (adaptive 1/2/3/4-tile cover mosaics), media type filters, instant WebP thumbnails, full-screen Lightbox (`←`/`→`/`Esc` on web, pinch-to-zoom on Android), and 4 KB-aligned HTTP `Range` (`206 Partial Content`) streaming.
-- **Public Share Links**: Generate expiring or permanent public share links (`/s/:token`) for any file or folder, share via clipboard or Android's native Share Sheet, track download counts, and revoke links anytime.
-- **Android Auto-Upload for New Pictures**: Native background photo backup powered by WorkManager `ContentUri` triggers and a foreground `MediaStore` observer — automatically uploads new pictures to `Camera Uploads` (or any chosen folder) as soon as they arrive.
-- **Smooth GSAP Web Animations**: GPU-composited `transform`/`opacity`/`scaleX` GSAP transitions across auth steps, folder/gallery items, modals, and upload trays, respecting `prefers-reduced-motion`.
-- **Multi-User Security**: AES-256-GCM encrypted Telegram sessions and `HttpOnly` signed session cookies, strictly isolating every account's drive. Includes an optional **Local Sandbox** mode for instant local testing.
+- **Zero Backend Server**:
+  - **Web (PC)** connects directly from the browser to Telegram via GramJS over WebSockets (`wss://`).
+  - **Android (Kotlin)** connects natively to Telegram via **TDLib (`com.github.tdlibx:td:1.8.56`)**.
+  - Folders and file metadata sync automatically across PC & Mobile via a pinned `telefiles-index.json` manifest inside your private `Telefiles Cloud` Telegram channel.
+- **Bidirectional PC ↔ Mobile QR Login**:
+  - **Mobile logged in → Sign in on PC**: Unauthenticated PC shows a Telegram login QR (`tg://login?token=...`); tap **Scan PC QR** in Telefiles Mobile's built-in CameraX QR scanner to authorize PC instantly.
+  - **PC logged in → Sign in on Mobile**: Click **Link Mobile via QR Code** on PC to show a pairing QR; tap **Scan QR Code from PC** on Mobile to auto-configure API credentials & request login while PC displays the incoming 5-digit Telegram code in real time.
+- **Official Telegram Per-File Limits**: Automatically enforces **2 GB (2,000 MiB)** standard and **4 GB (4,000 MiB)** for Telegram Premium accounts (auto-detected via `isPremium`).
+- **Multi-File & Whole-Folder Uploads**: Upload multiple files or entire nested folders (preserving subfolder hierarchy) on both Web (`webkitdirectory` + drag-and-drop) and Android (`OpenMultipleDocuments` + `OpenDocumentTree`).
+- **Folder-Wise Gallery, Lightbox & Downloads**: Adaptive 1/2/3/4 cover mosaics, Photos/Videos filters, pinch-to-zoom / keyboard Lightbox, and direct downloads to browser or Android `Downloads/Telefiles/`.
+- **Serverless Sharing**: Native OS Share Sheet (actual file via `FileProvider` on Android, Web Share API on PC) and direct forwarding to any Telegram chat/contact.
+- **Android Auto-Upload for New Pictures**: WorkManager `ContentUri` + live `MediaStore` observer automatically backs up new camera photos straight to Telegram (`Camera Uploads` or any chosen folder).
+- **In-App Update Checker (Android)**: Settings → **Check for Updates** checks GitHub Releases, downloads the latest `.apk`, and launches Android's Package Installer in-place via `FileProvider`.
+- **Smooth GSAP Web Animations**: GPU-composited transitions honoring `prefers-reduced-motion`.
 
 ## Quick Start
 
-### 1. Configure Telegram API Credentials
-1. Visit [https://my.telegram.org/apps](https://my.telegram.org/apps) and create an application to obtain your `api_id` and `api_hash`.
-2. Copy `.env.example` to `.env` and fill in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` — or save them directly from the in-app **Server Telegram API Credentials** form on the sign-in screen.
-
-```bash
-cp .env.example .env
-```
-
-### 2. Run Locally (Web + Backend)
+### Web (PC) — Pure Static App
 ```bash
 pnpm install
 pnpm dev
 ```
-- Web app: `http://localhost:5173`
-- Backend API: `http://localhost:3001`
+Open `http://localhost:5173`. Enter your Telegram `api_id` and `api_hash` from [my.telegram.org/apps](https://my.telegram.org/apps) once (stored only in your browser), then log in via QR Code or Phone Number.
 
-### 3. Production Build
-```bash
-pnpm build
-pnpm start
-```
-
-### 4. Android App (Kotlin / Jetpack Compose APK)
-Download the pre-built **`Telefiles-v1.0.0.apk`** from the **GitHub Releases** tab, or build locally from `android/`:
-
+### Android App (Kotlin + TDLib APK)
+Download **`Telefiles-v2.0.0.apk`** from **GitHub Releases**, or build locally:
 ```bash
 cd android
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
-
-In the Android app, tap **Server** on the sign-in screen to point it to your Telefiles backend (`http://10.0.2.2:3001` for Android Emulator, or `http://<your-computer-lan-ip>:3001` on the same Wi-Fi).
+No backend server setup required — open the app and tap **Scan QR Code from PC** or sign in with your Telegram phone number.

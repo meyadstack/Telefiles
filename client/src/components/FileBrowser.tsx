@@ -13,11 +13,11 @@ import {
   Upload,
 } from 'lucide-react';
 import type { FileItem, FolderItem } from '../../../shared/types';
-import { api } from '../lib/api';
 import { entriesFromDataTransfer, entriesFromFileList, type UploadEntry } from '../lib/folderUpload';
 import { formatBytes, formatCount, formatDate, formatFileLimit } from '../lib/format';
 import { animateStaggerItems } from '../lib/motion';
 import { FileTypeIcon } from './BrandMark';
+import { TelegramThumb } from './TelegramThumb';
 import type { FilesLayout } from './HeaderBar';
 
 interface FileBrowserProps {
@@ -32,6 +32,7 @@ interface FileBrowserProps {
   onOpenFolder: (folderId: string) => void;
   onOpenFolderGallery: (folderId: string) => void;
   onPreviewFile: (file: FileItem) => void;
+  onDownloadFile: (file: FileItem) => void;
   onRenameFolder: (folder: FolderItem) => void;
   onMoveFolder: (folder: FolderItem) => void;
   onShareFolder: (folder: FolderItem) => void;
@@ -64,6 +65,7 @@ export function FileBrowser({
   onOpenFolder,
   onOpenFolderGallery,
   onPreviewFile,
+  onDownloadFile,
   onRenameFolder,
   onMoveFolder,
   onShareFolder,
@@ -334,12 +336,9 @@ export function FileBrowser({
                             <td className="py-2.5 pl-4 pr-3">
                               <div className="flex items-center gap-3 min-w-0">
                                 {file.mediaKind === 'image' ? (
-                                  <img
-                                    src={api.files.thumbnailUrl(file.id)}
-                                    alt=""
-                                    loading="lazy"
-                                    className="w-9 h-9 rounded-md object-cover border border-slate-200 bg-slate-100 shrink-0"
-                                  />
+                                  <div className="w-9 h-9 rounded-md overflow-hidden border border-slate-200 bg-slate-100 shrink-0">
+                                    <TelegramThumb file={file} className="w-full h-full object-cover" />
+                                  </div>
                                 ) : (
                                   <div className="w-9 h-9 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0">
                                     <FileTypeIcon kind={file.mediaKind} className="w-4 h-4" />
@@ -382,15 +381,15 @@ export function FileBrowser({
                                 >
                                   <Share2 className="w-4 h-4" />
                                 </button>
-                                <a
-                                  href={api.files.downloadUrl(file.id)}
-                                  download={file.name}
+                                <button
+                                  type="button"
+                                  onClick={() => onDownloadFile(file)}
                                   title="Download original"
                                   aria-label={`Download ${file.name}`}
                                   className="btn-press p-1.5 rounded-md text-slate-500 hover:text-sky-700 hover:bg-sky-50 cursor-pointer"
                                 >
                                   <Download className="w-4 h-4" />
-                                </a>
+                                </button>
                                 <button
                                   type="button"
                                   aria-label={`More actions for ${file.name}`}
@@ -418,12 +417,7 @@ export function FileBrowser({
                     >
                       <div className="aspect-[4/3] bg-slate-100 relative overflow-hidden flex items-center justify-center">
                         {file.mediaKind === 'image' ? (
-                          <img
-                            src={api.files.thumbnailUrl(file.id)}
-                            alt={file.name}
-                            loading="lazy"
-                            className="media-tile-img w-full h-full object-cover"
-                          />
+                          <TelegramThumb file={file} alt={file.name} className="media-tile-img w-full h-full object-cover" />
                         ) : (
                           <FileTypeIcon kind={file.mediaKind} className="w-9 h-9" />
                         )}
@@ -440,15 +434,15 @@ export function FileBrowser({
                           >
                             <Share2 className="w-3.5 h-3.5" />
                           </button>
-                          <a
-                            href={api.files.downloadUrl(file.id)}
-                            download={file.name}
+                          <button
+                            type="button"
+                            onClick={() => onDownloadFile(file)}
                             title="Download"
                             aria-label={`Download ${file.name}`}
-                            className="btn-press p-1.5 rounded-lg bg-white/95 text-slate-700 hover:text-sky-700 shadow-xs border border-slate-200/80"
+                            className="btn-press p-1.5 rounded-lg bg-white/95 text-slate-700 hover:text-sky-700 shadow-xs border border-slate-200/80 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
-                          </a>
+                          </button>
                           <button
                             type="button"
                             aria-label={`More actions for ${file.name}`}
@@ -563,15 +557,18 @@ export function FileBrowser({
                 <Eye className="w-4 h-4 text-slate-400" />
                 Preview
               </button>
-              <a
-                href={api.files.downloadUrl(menu.file.id)}
-                download={menu.file.name}
-                onClick={() => setMenu(null)}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = menu.file!;
+                  setMenu(null);
+                  onDownloadFile(target);
+                }}
                 className="w-full flex items-center gap-2.5 px-3 py-1.5 text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 <Download className="w-4 h-4 text-sky-600" />
                 Download
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => {

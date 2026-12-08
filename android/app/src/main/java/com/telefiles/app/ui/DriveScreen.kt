@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DriveFolderUpload
@@ -52,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,11 +66,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.telefiles.app.data.BreadcrumbItem
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
+import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.TelegramLimits
 import com.telefiles.app.data.formatBytes
 import com.telefiles.app.data.formatCount
@@ -81,18 +81,17 @@ import com.telefiles.app.ui.theme.Slate500
 import com.telefiles.app.ui.theme.Slate900
 import com.telefiles.app.ui.theme.TelefilesBlue
 import com.telefiles.app.ui.theme.TelefilesBlueSoft
+import java.io.File
 
 @Composable
 fun DriveScreen(
     state: TelefilesUiState,
-    imageLoader: ImageLoader,
-    thumbnailUrlProvider: (String) -> String,
+    tdlib: TdLibManager,
     onNavigateFolder: (String?) -> Unit,
     onOpenFolderGallery: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onPreviewFile: (FileItem, List<FileItem>) -> Unit,
     onDownloadFile: (FileItem) -> Unit,
-    onShareFolder: (FolderItem) -> Unit,
     onShareFile: (FileItem) -> Unit,
     onRenameFolder: (FolderItem) -> Unit,
     onMoveFolder: (FolderItem) -> Unit,
@@ -100,7 +99,6 @@ fun DriveScreen(
     onRenameFile: (FileItem) -> Unit,
     onMoveFile: (FileItem) -> Unit,
     onDeleteFile: (FileItem) -> Unit,
-    onNewFolder: () -> Unit,
     onUploadClick: () -> Unit,
     onUploadFolderClick: () -> Unit,
 ) {
@@ -108,13 +106,8 @@ fun DriveScreen(
     val maxLimitLabel = TelegramLimits.formatLimitLabel(user?.maxFileSizeBytes ?: TelegramLimits.STANDARD_MAX_BYTES)
 
     Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
-        // Breadcrumbs + Storage Limit pill
-        BreadcrumbRow(
-            breadcrumbs = state.breadcrumbs,
-            onNavigate = onNavigateFolder,
-        )
+        BreadcrumbRow(breadcrumbs = state.breadcrumbs, onNavigate = onNavigateFolder)
 
-        // Search + Telegram size limit info strip
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             OutlinedTextField(
                 value = state.searchQuery,
@@ -159,7 +152,7 @@ fun DriveScreen(
             }
         }
 
-        if (state.loadingContent && state.folders.isEmpty() && state.files.isEmpty()) {
+        if (state.syncing && state.folders.isEmpty() && state.files.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TelefilesBlue)
             }
@@ -172,12 +165,7 @@ fun DriveScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Folder,
-                    contentDescription = null,
-                    tint = Slate200,
-                    modifier = Modifier.size(56.dp),
-                )
+                Icon(Icons.Rounded.Folder, contentDescription = null, tint = Slate200, modifier = Modifier.size(56.dp))
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = if (state.searchQuery.isNotBlank()) "No matching results" else "$folderName is empty",
@@ -186,7 +174,7 @@ fun DriveScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Create folders or upload files up to $maxLimitLabel each.",
+                    text = "Upload multiple files or an entire folder directly to Telegram (up to $maxLimitLabel each).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Slate500,
                 )
@@ -207,7 +195,7 @@ fun DriveScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (state.folders.isNotEmpty()) {
@@ -225,7 +213,6 @@ fun DriveScreen(
                             folder = folder,
                             onClick = { onNavigateFolder(folder.id) },
                             onOpenGallery = { onOpenFolderGallery(folder.id) },
-                            onShare = { onShareFolder(folder) },
                             onRename = { onRenameFolder(folder) },
                             onMove = { onMoveFolder(folder) },
                             onDelete = { onDeleteFolder(folder) },
@@ -246,8 +233,7 @@ fun DriveScreen(
                     items(state.files, key = { "file_${it.id}" }) { file ->
                         FileRowCard(
                             file = file,
-                            imageLoader = imageLoader,
-                            thumbnailUrl = thumbnailUrlProvider(file.id),
+                            tdlib = tdlib,
                             onClick = { onPreviewFile(file, state.files) },
                             onDownload = { onDownloadFile(file) },
                             onShare = { onShareFile(file) },
@@ -258,6 +244,42 @@ fun DriveScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun TelegramThumbImage(
+    file: FileItem,
+    tdlib: TdLibManager,
+    modifier: Modifier = Modifier,
+) {
+    var localPath by remember(file.telegramMessageId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(file.telegramMessageId) {
+        if (file.mediaKind == "image") {
+            localPath = tdlib.getThumbnailPath(file)
+        }
+    }
+
+    if (localPath != null) {
+        AsyncImage(
+            model = File(localPath!!),
+            contentDescription = file.name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    } else {
+        Box(
+            modifier = modifier.background(Slate50),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = fileKindIcon(file.mediaKind),
+                contentDescription = null,
+                tint = fileKindTint(file.mediaKind),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -278,12 +300,7 @@ fun BreadcrumbRow(
         breadcrumbs.forEachIndexed { idx, crumb ->
             val isLast = idx == breadcrumbs.lastIndex
             if (idx > 0) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = Slate500,
-                    modifier = Modifier.size(16.dp),
-                )
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Slate500, modifier = Modifier.size(16.dp))
             }
             Surface(
                 onClick = { onNavigate(crumb.id) },
@@ -310,7 +327,6 @@ private fun FolderRowCard(
     folder: FolderItem,
     onClick: () -> Unit,
     onOpenGallery: () -> Unit,
-    onShare: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
@@ -370,12 +386,7 @@ private fun FolderRowCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Rounded.Collections,
-                            contentDescription = "Open folder gallery",
-                            tint = TelefilesBlue,
-                            modifier = Modifier.size(14.dp),
-                        )
+                        Icon(Icons.Rounded.Collections, contentDescription = "Open gallery", tint = TelefilesBlue, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("${folder.mediaCount}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Slate900)
                     }
@@ -386,41 +397,10 @@ private fun FolderRowCard(
                     Icon(Icons.Rounded.MoreVert, contentDescription = "Folder actions", tint = Slate500)
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Open in Gallery") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenGallery()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Share folder link") },
-                        onClick = {
-                            menuOpen = false
-                            onShare()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Rename") },
-                        onClick = {
-                            menuOpen = false
-                            onRename()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Move to folder") },
-                        onClick = {
-                            menuOpen = false
-                            onMove()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = DangerRed) },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        },
-                    )
+                    DropdownMenuItem(text = { Text("Open in Gallery") }, onClick = { menuOpen = false; onOpenGallery() })
+                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; onRename() })
+                    DropdownMenuItem(text = { Text("Move to folder") }, onClick = { menuOpen = false; onMove() })
+                    DropdownMenuItem(text = { Text("Delete", color = DangerRed) }, onClick = { menuOpen = false; onDelete() })
                 }
             }
         }
@@ -430,8 +410,7 @@ private fun FolderRowCard(
 @Composable
 private fun FileRowCard(
     file: FileItem,
-    imageLoader: ImageLoader,
-    thumbnailUrl: String,
+    tdlib: TdLibManager,
     onClick: () -> Unit,
     onDownload: () -> Unit,
     onShare: () -> Unit,
@@ -455,34 +434,13 @@ private fun FileRowCard(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (file.mediaKind == "image") {
-                AsyncImage(
-                    model = thumbnailUrl,
-                    imageLoader = imageLoader,
-                    contentDescription = file.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Slate50),
-                )
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Slate50,
-                    border = BorderStroke(1.dp, Slate200),
-                    modifier = Modifier.size(42.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = fileKindIcon(file.mediaKind),
-                            contentDescription = null,
-                            tint = fileKindTint(file.mediaKind),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
+            TelegramThumbImage(
+                file = file,
+                tdlib = tdlib,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
 
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -504,7 +462,6 @@ private fun FileRowCard(
             IconButton(onClick = onShare) {
                 Icon(Icons.Rounded.Share, contentDescription = "Share ${file.name}", tint = Slate500)
             }
-
             IconButton(onClick = onDownload) {
                 Icon(Icons.Rounded.Download, contentDescription = "Download ${file.name}", tint = TelefilesBlue)
             }
@@ -514,41 +471,11 @@ private fun FileRowCard(
                     Icon(Icons.Rounded.MoreVert, contentDescription = "File actions", tint = Slate500)
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Share link") },
-                        onClick = {
-                            menuOpen = false
-                            onShare()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Download") },
-                        onClick = {
-                            menuOpen = false
-                            onDownload()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Rename") },
-                        onClick = {
-                            menuOpen = false
-                            onRename()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Move to folder") },
-                        onClick = {
-                            menuOpen = false
-                            onMove()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = DangerRed) },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        },
-                    )
+                    DropdownMenuItem(text = { Text("Share file") }, onClick = { menuOpen = false; onShare() })
+                    DropdownMenuItem(text = { Text("Download") }, onClick = { menuOpen = false; onDownload() })
+                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menuOpen = false; onRename() })
+                    DropdownMenuItem(text = { Text("Move to folder") }, onClick = { menuOpen = false; onMove() })
+                    DropdownMenuItem(text = { Text("Delete", color = DangerRed) }, onClick = { menuOpen = false; onDelete() })
                 }
             }
         }

@@ -9,7 +9,7 @@ import type {
   StorageStats,
   UserProfile,
 } from '../../shared/types';
-import { api, ApiError } from './lib/api';
+import { telegramDrive } from './lib/telegramDrive';
 import type { UploadEntry } from './lib/folderUpload';
 import { formatBytes, formatFileLimit } from './lib/format';
 import { AuthScreen } from './components/AuthScreen';
@@ -21,7 +21,7 @@ import { PreviewModal } from './components/PreviewModal';
 import { UploadDrawer, type UploadJob } from './components/UploadDrawer';
 import { ConfirmDeleteModal, MoveModal, NamePromptModal } from './components/Modals';
 import { ShareModal } from './components/ShareModal';
-import { PublicSharePage } from './components/PublicSharePage';
+import { LinkMobileModal } from './components/LinkMobileModal';
 
 const EMPTY_STATS: StorageStats = {
   totalFiles: 0,
@@ -39,24 +39,12 @@ type ActiveModal =
   | { type: 'rename-file'; file: FileItem }
   | { type: 'move-file'; file: FileItem }
   | { type: 'delete-file'; file: FileItem }
-  | { type: 'share'; targetType: 'file' | 'folder'; targetId: string; targetName: string }
+  | { type: 'share'; targetType: 'file' | 'folder'; targetId: string; targetName: string; singleFile?: FileItem }
+  | { type: 'link-mobile' }
   | null;
 
-function getPublicShareTokenFromPath(): string | null {
-  const match = /^\/s\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
-  return match ? match[1]! : null;
-}
-
 export function App() {
-  const publicShareToken = getPublicShareTokenFromPath();
-  if (publicShareToken) {
-    return <PublicSharePage token={publicShareToken} />;
-  }
-  return <AuthenticatedApp />;
-}
-
-function AuthenticatedApp() {
-  const [authChecking, setAuthChecking] = useState(true);
+  const [authChecking, setAuthChecking] = useState(() => telegramDrive.hasSavedSession());
   const [user, setUser] = useState<UserProfile | null>(null);
   const [stats, setStats] = useState<StorageStats>(EMPTY_STATS);
 
@@ -67,107 +55,76 @@ function AuthenticatedApp() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Loaded data
   const [allFolders, setAllFolders] = useState<FolderItem[]>([]);
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([{ id: null, name: 'My Drive' }]);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [files, setFiles] = useState<FileItem[]>([]);
   const [gallerySubfolders, setGallerySubfolders] = useState<GalleryFolderSummary[]>([]);
   const [galleryMedia, setGalleryMedia] = useState<FileItem[]>([]);
-  const [viewLoading, setViewLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
-  // Overlays & jobs
   const [modal, setModal] = useState<ActiveModal>(null);
   const [previewState, setPreviewState] = useState<{ file: FileItem; list: FileItem[] } | null>(null);
   const [uploadJobs, setUploadJobs] = useState<UploadJob[]>([]);
 
-  // Initial session check
   useEffect(() => {
-    api.auth
-      .me()
+    if (!telegramDrive.hasSavedSession()) {
+      setAuthChecking(false);
+      return;
+    }
+    telegramDrive
+      .restoreSession()
       .then((res) => {
-        setUser(res.user);
-        setStats(res.stats);
-      })
-      .catch(() => {
-        setUser(null);
+        if (res) {
+          setUser(res.user);
+          setStats(res.stats);
+        }
       })
       .finally(() => setAuthChecking(false));
   }, []);
 
-  // Debounce search input
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 200);
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 150);
     return () => clearTimeout(t);
   }, [searchQuery]);
 
-  const handleApiError = useCallback((err: unknown, fallback: string) => {
-    if (err instanceof ApiError && err.status === 401) {
-      setUser(null);
-      toast.error('Session expired. Please sign in again.');
-      return;
-    }
-    toast.error(err instanceof Error ? err.message : fallback);
-  }, []);
-
-  const refreshTree = useCallback(async () => {
-    try {
-      const res = await api.folders.tree();
-      setAllFolders(res.folders);
-      setStats(res.stats);
-    } catch (err) {
-      handleApiError(err, 'Failed to load folder tree');
-    }
-  }, [handleApiError]);
-
-  const refreshCurrentView = useCallback(async () => {
+  const syncLocalView = useCallback(() => {
     if (!user) return;
-    setViewLoading(true);
+    setAllFolders(telegramDrive.getAllFolders());
+    setStats(telegramDrive.getStats());
+
+    if (activeSection === 'files') {
+      const res = telegramDrive.getFolderContents(currentFolderId, debouncedSearch);
+      setBreadcrumbs(res.breadcrumbs);
+      setFolders(res.folders);
+      setFiles(res.files);
+    } else {
+      const res = telegramDrive.getGallery(currentFolderId);
+      setBreadcrumbs(res.breadcrumbs);
+      setGallerySubfolders(res.subfolders);
+      setGalleryMedia(res.media);
+    }
+  }, [user, activeSection, currentFolderId, debouncedSearch]);
+
+  useEffect(() => {
+    syncLocalView();
+  }, [syncLocalView]);
+
+  async function handleSyncFromTelegram() {
+    setSyncing(true);
     try {
-      if (activeSection === 'files') {
-        const res = await api.folders.contents(currentFolderId, debouncedSearch);
-        setBreadcrumbs(res.breadcrumbs);
-        setFolders(res.folders);
-        setFiles(res.files);
-        setStats(res.stats);
-      } else {
-        const res = await api.folders.gallery(currentFolderId);
-        setBreadcrumbs(res.breadcrumbs);
-        setGallerySubfolders(res.subfolders);
-        setGalleryMedia(res.media);
-        setAllFolders(res.allFolders);
-      }
+      await telegramDrive.refreshCloudIndex();
+      syncLocalView();
+      toast.success('Synced with Telegram Cloud');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404 && currentFolderId !== null) {
-        setCurrentFolderId(null);
-        return;
-      }
-      handleApiError(err, 'Failed to load folder contents');
+      toast.error(err instanceof Error ? err.message : 'Sync failed');
     } finally {
-      setViewLoading(false);
+      setSyncing(false);
     }
-  }, [user, activeSection, currentFolderId, debouncedSearch, handleApiError]);
-
-  useEffect(() => {
-    if (!user) return;
-    void refreshTree();
-  }, [user, refreshTree]);
-
-  useEffect(() => {
-    if (!user) return;
-    void refreshCurrentView();
-  }, [user, refreshCurrentView]);
-
-  async function refreshAll() {
-    await Promise.all([refreshTree(), refreshCurrentView()]);
   }
 
   async function handleLogout() {
-    try {
-      await api.auth.logout();
-    } catch {
-      // clear client state regardless
-    }
+    await telegramDrive.logout();
     setUser(null);
     setStats(EMPTY_STATS);
     setAllFolders([]);
@@ -178,62 +135,17 @@ function AuthenticatedApp() {
     setCurrentFolderId(null);
     setSearchQuery('');
     setUploadJobs([]);
-    toast.success('Signed out');
+    toast.success('Signed out from Telegram');
   }
 
-  async function ensureNestedFolderPath(
-    baseFolderId: string | null,
-    segments: string[],
-    cache: Map<string, string>,
-    knownFolders: FolderItem[],
-  ): Promise<string | null> {
-    let parentId = baseFolderId;
-    let pathKey = baseFolderId ?? '__root__';
-
-    for (const seg of segments) {
-      const cleanName = seg.trim();
-      if (!cleanName) continue;
-      pathKey = `${pathKey}/${cleanName.toLowerCase()}`;
-
-      const cached = cache.get(pathKey);
-      if (cached) {
-        parentId = cached;
-        continue;
-      }
-
-      const existing = knownFolders.find(
-        (f) => f.parentId === parentId && f.name.toLowerCase() === cleanName.toLowerCase(),
-      );
-      if (existing) {
-        cache.set(pathKey, existing.id);
-        parentId = existing.id;
-        continue;
-      }
-
-      try {
-        const created = await api.folders.create(cleanName, parentId);
-        knownFolders.push(created.folder);
-        cache.set(pathKey, created.folder.id);
-        parentId = created.folder.id;
-      } catch (err) {
-        // Handle race/existing folder by re-fetching tree once
-        if (err instanceof ApiError && err.status === 409) {
-          const tree = await api.folders.tree();
-          const found = tree.folders.find(
-            (f) => f.parentId === parentId && f.name.toLowerCase() === cleanName.toLowerCase(),
-          );
-          if (found) {
-            knownFolders.push(found);
-            cache.set(pathKey, found.id);
-            parentId = found.id;
-            continue;
-          }
-        }
-        throw err;
-      }
+  async function handleDownloadFile(file: FileItem) {
+    const toastId = toast.loading(`Downloading ${file.name} from Telegram...`);
+    try {
+      await telegramDrive.triggerBrowserDownload(file);
+      toast.success(`Downloaded ${file.name}`, { id: toastId });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Download failed', { id: toastId });
     }
-
-    return parentId;
   }
 
   async function handleEntriesSelected(entries: UploadEntry[]) {
@@ -282,8 +194,6 @@ function AuthenticatedApp() {
     setUploadJobs((prev) => [...newJobs, ...prev]);
     if (validEntries.length === 0) return;
 
-    const folderCache = new Map<string, string>();
-    const knownFolders = [...allFolders];
     const uploadableJobs = newJobs.filter((j) => j.status === 'uploading');
     let succeeded = 0;
 
@@ -291,21 +201,26 @@ function AuthenticatedApp() {
       const entry = validEntries[i]!;
       const job = uploadableJobs[i]!;
       try {
-        const targetFolderId =
+        const destFolderId =
           entry.relativeFolders.length > 0
-            ? await ensureNestedFolderPath(baseFolderId, entry.relativeFolders, folderCache, knownFolders)
+            ? telegramDrive.ensureFolderPathInMemory(baseFolderId, entry.relativeFolders)
             : baseFolderId;
 
-        const res = await api.files.uploadSingle(entry.file, targetFolderId, (pct) => {
-          setUploadJobs((prev) =>
-            prev.map((j) => (j.id === job.id ? { ...j, progress: pct } : j)),
-          );
-        });
-        setStats(res.stats);
+        await telegramDrive.uploadFile(
+          entry.file,
+          destFolderId,
+          (pct) => {
+            setUploadJobs((prev) =>
+              prev.map((j) => (j.id === job.id ? { ...j, progress: pct } : j)),
+            );
+          },
+          false, // batch save index once after all files finish
+        );
         succeeded += 1;
         setUploadJobs((prev) =>
           prev.map((j) => (j.id === job.id ? { ...j, progress: 100, status: 'done' } : j)),
         );
+        syncLocalView();
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Upload failed';
         setUploadJobs((prev) =>
@@ -316,12 +231,13 @@ function AuthenticatedApp() {
     }
 
     if (succeeded > 0) {
+      await telegramDrive.flushIndex();
+      syncLocalView();
       toast.success(
         succeeded === 1
-          ? `Uploaded ${validEntries[0]?.file.name} to ${baseFolderName}`
-          : `Uploaded ${succeeded} files${folderCache.size > 0 ? ' with folders' : ''} to ${baseFolderName}`,
+          ? `Uploaded ${validEntries[0]?.file.name} to Telegram Cloud`
+          : `Uploaded ${succeeded} files to Telegram Cloud`,
       );
-      await refreshAll();
     }
   }
 
@@ -330,7 +246,7 @@ function AuthenticatedApp() {
       <div className="min-h-screen bg-white flex items-center justify-center">
         <div className="flex items-center gap-2.5 text-sm text-slate-500">
           <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
-          Loading Telefiles...
+          Connecting directly to Telegram...
         </div>
       </div>
     );
@@ -375,7 +291,9 @@ function AuthenticatedApp() {
           setSearchQuery('');
         }}
         onCreateRootFolder={() => setModal({ type: 'create-folder', parentId: null })}
-        onLogout={handleLogout}
+        onLinkMobile={() => setModal({ type: 'link-mobile' })}
+        onSyncCloud={() => void handleSyncFromTelegram()}
+        onLogout={() => void handleLogout()}
       />
 
       <div className="flex-1 min-w-0 flex flex-col h-full bg-white">
@@ -399,7 +317,6 @@ function AuthenticatedApp() {
           onEntriesSelected={handleEntriesSelected}
         />
 
-        {/* Mobile search input */}
         {activeSection === 'files' && (
           <div className="md:hidden px-3 py-2 border-b border-slate-100 bg-slate-50/70">
             <div className="relative">
@@ -430,7 +347,7 @@ function AuthenticatedApp() {
             folders={folders}
             files={files}
             layout={filesLayout}
-            loading={viewLoading}
+            loading={syncing}
             isSearching={Boolean(debouncedSearch)}
             searchQuery={debouncedSearch}
             currentFolderName={currentFolderName}
@@ -445,6 +362,7 @@ function AuthenticatedApp() {
               setActiveSection('gallery');
             }}
             onPreviewFile={(file) => setPreviewState({ file, list: files })}
+            onDownloadFile={(file) => void handleDownloadFile(file)}
             onRenameFolder={(folder) => setModal({ type: 'rename-folder', folder })}
             onMoveFolder={(folder) => setModal({ type: 'move-folder', folder })}
             onShareFolder={(folder) =>
@@ -454,7 +372,13 @@ function AuthenticatedApp() {
             onRenameFile={(file) => setModal({ type: 'rename-file', file })}
             onMoveFile={(file) => setModal({ type: 'move-file', file })}
             onShareFile={(file) =>
-              setModal({ type: 'share', targetType: 'file', targetId: file.id, targetName: file.name })
+              setModal({
+                type: 'share',
+                targetType: 'file',
+                targetId: file.id,
+                targetName: file.name,
+                singleFile: file,
+              })
             }
             onDeleteFile={(file) => setModal({ type: 'delete-file', file })}
             onNewFolder={() => setModal({ type: 'create-folder', parentId: currentFolderId })}
@@ -465,11 +389,18 @@ function AuthenticatedApp() {
             currentFolderName={currentFolderName}
             subfolders={gallerySubfolders}
             media={galleryMedia}
-            loading={viewLoading}
+            loading={syncing}
             onOpenFolder={(folderId) => setCurrentFolderId(folderId)}
             onOpenLightbox={(file, list) => setPreviewState({ file, list })}
+            onDownloadFile={(file) => void handleDownloadFile(file)}
             onShareFile={(file) =>
-              setModal({ type: 'share', targetType: 'file', targetId: file.id, targetName: file.name })
+              setModal({
+                type: 'share',
+                targetType: 'file',
+                targetId: file.id,
+                targetName: file.name,
+                singleFile: file,
+              })
             }
             onNewFolder={() => setModal({ type: 'create-folder', parentId: currentFolderId })}
             onEntriesSelected={handleEntriesSelected}
@@ -477,7 +408,6 @@ function AuthenticatedApp() {
         )}
       </div>
 
-      {/* Preview / Lightbox Modal */}
       <PreviewModal
         file={previewState?.file ?? null}
         items={previewState?.list ?? []}
@@ -485,18 +415,25 @@ function AuthenticatedApp() {
         onSelectFile={(nextFile) =>
           setPreviewState((prev) => (prev ? { ...prev, file: nextFile } : null))
         }
+        onDownloadFile={(file) => void handleDownloadFile(file)}
         onShareFile={(file) =>
-          setModal({ type: 'share', targetType: 'file', targetId: file.id, targetName: file.name })
+          setModal({
+            type: 'share',
+            targetType: 'file',
+            targetId: file.id,
+            targetName: file.name,
+            singleFile: file,
+          })
         }
       />
 
-      {/* Upload Queue Drawer */}
       <UploadDrawer
         jobs={uploadJobs}
         onClearDone={() => setUploadJobs((prev) => prev.filter((j) => j.status === 'uploading'))}
       />
 
-      {/* Action Modals */}
+      {modal?.type === 'link-mobile' && <LinkMobileModal onClose={() => setModal(null)} />}
+
       {modal?.type === 'create-folder' && (
         <NamePromptModal
           title="New folder"
@@ -505,9 +442,9 @@ function AuthenticatedApp() {
           submitLabel="Create folder"
           onClose={() => setModal(null)}
           onSubmit={async (name) => {
-            await api.folders.create(name, modal.parentId);
+            await telegramDrive.createFolder(name, modal.parentId);
             toast.success(`Folder "${name}" created`);
-            await refreshAll();
+            syncLocalView();
           }}
         />
       )}
@@ -520,9 +457,9 @@ function AuthenticatedApp() {
           submitLabel="Save name"
           onClose={() => setModal(null)}
           onSubmit={async (name) => {
-            await api.folders.update(modal.folder.id, { name });
+            await telegramDrive.renameFolder(modal.folder.id, name);
             toast.success(`Renamed to "${name}"`);
-            await refreshAll();
+            syncLocalView();
           }}
         />
       )}
@@ -535,9 +472,9 @@ function AuthenticatedApp() {
           allFolders={allFolders}
           onClose={() => setModal(null)}
           onMove={async (targetParentId) => {
-            await api.folders.update(modal.folder.id, { parentId: targetParentId });
+            await telegramDrive.moveFolder(modal.folder.id, targetParentId);
             toast.success(`Moved "${modal.folder.name}"`);
-            await refreshAll();
+            syncLocalView();
           }}
         />
       )}
@@ -547,21 +484,17 @@ function AuthenticatedApp() {
           title={`Delete "${modal.folder.name}"?`}
           description={
             modal.folder.fileCount > 0
-              ? `This will permanently delete "${modal.folder.name}" along with ${modal.folder.fileCount} file${modal.folder.fileCount === 1 ? '' : 's'} inside it (including their copies in your Telegram storage channel).`
-              : `This will permanently delete the empty folder "${modal.folder.name}".`
+              ? `This permanently deletes "${modal.folder.name}" and ${modal.folder.fileCount} file${modal.folder.fileCount === 1 ? '' : 's'} from your Telegram Cloud channel.`
+              : `This permanently deletes the empty folder "${modal.folder.name}".`
           }
           onClose={() => setModal(null)}
           onConfirm={async () => {
-            try {
-              await api.folders.remove(modal.folder.id);
-              toast.success(`Deleted "${modal.folder.name}"`);
-              if (currentFolderId === modal.folder.id) {
-                setCurrentFolderId(modal.folder.parentId);
-              }
-              await refreshAll();
-            } catch (err) {
-              handleApiError(err, 'Failed to delete folder');
+            await telegramDrive.deleteFolder(modal.folder.id);
+            toast.success(`Deleted "${modal.folder.name}"`);
+            if (currentFolderId === modal.folder.id) {
+              setCurrentFolderId(modal.folder.parentId);
             }
+            syncLocalView();
           }}
         />
       )}
@@ -574,9 +507,9 @@ function AuthenticatedApp() {
           submitLabel="Save name"
           onClose={() => setModal(null)}
           onSubmit={async (name) => {
-            await api.files.update(modal.file.id, { name });
+            await telegramDrive.renameFile(modal.file.id, name);
             toast.success(`Renamed to "${name}"`);
-            await refreshAll();
+            syncLocalView();
           }}
         />
       )}
@@ -588,9 +521,9 @@ function AuthenticatedApp() {
           allFolders={allFolders}
           onClose={() => setModal(null)}
           onMove={async (targetFolderId) => {
-            await api.files.update(modal.file.id, { folderId: targetFolderId });
+            await telegramDrive.moveFile(modal.file.id, targetFolderId);
             toast.success(`Moved "${modal.file.name}"`);
-            await refreshAll();
+            syncLocalView();
           }}
         />
       )}
@@ -600,6 +533,7 @@ function AuthenticatedApp() {
           targetType={modal.targetType}
           targetId={modal.targetId}
           targetName={modal.targetName}
+          singleFile={modal.singleFile}
           onClose={() => setModal(null)}
         />
       )}
@@ -607,16 +541,12 @@ function AuthenticatedApp() {
       {modal?.type === 'delete-file' && (
         <ConfirmDeleteModal
           title={`Delete "${modal.file.name}"?`}
-          description="This will remove the file from your drive and delete its message from your Telegram storage channel."
+          description="This deletes the file from your drive and removes its message from your Telegram storage channel."
           onClose={() => setModal(null)}
           onConfirm={async () => {
-            try {
-              await api.files.remove(modal.file.id);
-              toast.success(`Deleted "${modal.file.name}"`);
-              await refreshAll();
-            } catch (err) {
-              handleApiError(err, 'Failed to delete file');
-            }
+            await telegramDrive.deleteFile(modal.file.id);
+            toast.success(`Deleted "${modal.file.name}"`);
+            syncLocalView();
           }}
         />
       )}

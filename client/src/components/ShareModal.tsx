@@ -1,30 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, Link2, Loader2, Trash2, X } from 'lucide-react';
+import { Check, Copy, Loader2, Search, Send, Share2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ShareLinkItem, ShareTargetType } from '../../../shared/types';
-import { api } from '../lib/api';
+import type { FileItem, TelegramChatTarget } from '../../../shared/types';
+import { telegramDrive } from '../lib/telegramDrive';
 import { animateModalIn } from '../lib/motion';
 
 interface ShareModalProps {
-  targetType: ShareTargetType;
+  targetType: 'file' | 'folder';
   targetId: string;
   targetName: string;
+  singleFile?: FileItem;
   onClose: () => void;
 }
 
-const EXPIRY_OPTIONS: { label: string; hours: number | null }[] = [
-  { label: 'Never expires', hours: null },
-  { label: '24 hours', hours: 24 },
-  { label: '7 days', hours: 24 * 7 },
-  { label: '30 days', hours: 24 * 30 },
-];
-
-export function ShareModal({ targetType, targetId, targetName, onClose }: ShareModalProps) {
+export function ShareModal({ targetType, targetId, targetName, singleFile, onClose }: ShareModalProps) {
+  const [chats, setChats] = useState<TelegramChatTarget[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [share, setShare] = useState<ShareLinkItem | null>(null);
-  const [selectedHours, setSelectedHours] = useState<number | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [sendingTo, setSendingTo] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const backdropRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -42,52 +36,70 @@ export function ShareModal({ targetType, targetId, targetName, onClose }: ShareM
   }, [onClose]);
 
   useEffect(() => {
-    setLoading(true);
-    api.shares
-      .getForTarget(targetType, targetId)
-      .then((res) => setShare(res.share))
-      .catch(() => setShare(null))
+    telegramDrive
+      .listTelegramChats()
+      .then(setChats)
+      .catch(() => setChats([]))
       .finally(() => setLoading(false));
-  }, [targetType, targetId]);
+  }, []);
 
-  const shareUrl = share ? `${window.location.origin}/s/${share.token}` : '';
+  const targetFiles = singleFile ? [singleFile] : telegramDrive.getFilesInFolderSubtree(targetId);
+  const filteredChats = query.trim()
+    ? chats.filter((c) => c.title.toLowerCase().includes(query.trim().toLowerCase()))
+    : chats;
 
-  async function handleCreateOrUpdate() {
-    setBusy(true);
+  async function handleForward(chat: TelegramChatTarget) {
+    if (targetFiles.length === 0) {
+      toast.error('This folder has no files to share yet.');
+      return;
+    }
+    setSendingTo(chat.id);
     try {
-      const res = await api.shares.create(targetType, targetId, selectedHours);
-      setShare(res.share);
-      toast.success('Share link ready');
+      await telegramDrive.forwardFilesToChat(
+        chat.id,
+        targetFiles.map((f) => f.telegramMessageId),
+      );
+      toast.success(
+        targetFiles.length === 1
+          ? `Sent "${targetName}" to ${chat.title}`
+          : `Sent ${targetFiles.length} files from "${targetName}" to ${chat.title}`,
+      );
+      onClose();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to create share link');
+      toast.error(err instanceof Error ? err.message : 'Failed to send via Telegram');
     } finally {
-      setBusy(false);
+      setSendingTo(null);
     }
   }
 
-  async function handleRevoke() {
-    if (!share) return;
-    setBusy(true);
+  async function handleCopyTelegramLink() {
+    if (!singleFile) return;
+    const link = telegramDrive.getTelegramMessageLink(singleFile.telegramMessageId);
     try {
-      await api.shares.remove(share.id);
-      setShare(null);
-      toast.success('Share link revoked');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to revoke link');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleCopy() {
-    if (!shareUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      toast.success('Share link copied to clipboard');
-      setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(link);
+      setCopiedLink(true);
+      toast.success('Telegram message link copied');
+      setTimeout(() => setCopiedLink(false), 1800);
     } catch {
-      toast.error('Copy failed — select the link manually');
+      toast.error('Could not copy link');
+    }
+  }
+
+  async function handleNativeShare() {
+    if (!singleFile || !navigator.share) return;
+    try {
+      const blob = await telegramDrive.downloadFileBlob(singleFile);
+      const nativeFile = new File([blob], singleFile.name, { type: singleFile.mimeType });
+      if (navigator.canShare && navigator.canShare({ files: [nativeFile] })) {
+        await navigator.share({ title: singleFile.name, files: [nativeFile] });
+      } else {
+        await navigator.share({
+          title: singleFile.name,
+          url: telegramDrive.getTelegramMessageLink(singleFile.telegramMessageId),
+        });
+      }
+    } catch {
+      // user cancelled
     }
   }
 
@@ -106,7 +118,7 @@ export function ShareModal({ targetType, targetId, targetName, onClose }: ShareM
       >
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2 min-w-0">
-            <Link2 className="w-4 h-4 text-sky-600 shrink-0" />
+            <Share2 className="w-4 h-4 text-sky-600 shrink-0" />
             <h2 className="text-sm font-semibold text-slate-900 truncate">Share "{targetName}"</h2>
           </div>
           <button
@@ -120,110 +132,76 @@ export function ShareModal({ targetType, targetId, targetName, onClose }: ShareM
         </div>
 
         <div className="p-5 space-y-4">
-          {loading ? (
-            <div className="py-6 flex items-center justify-center gap-2 text-sm text-slate-500">
-              <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
-              Checking share link...
-            </div>
-          ) : (
-            <>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Anyone with this link can {targetType === 'folder' ? 'browse this folder and download files inside it' : 'preview and download this file'} without signing in.
-              </p>
+          <p className="text-xs text-slate-600">
+            Send directly via Telegram to any contact, group, or Saved Messages — zero external server needed.
+          </p>
 
-              {/* Expiration selector */}
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">Link expiration</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {EXPIRY_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      onClick={() => setSelectedHours(opt.hours)}
-                      className={`btn-press rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                        selectedHours === opt.hours
-                          ? 'border-sky-600 bg-sky-50 text-sky-800'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {share ? (
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={shareUrl}
-                      onFocus={(e) => e.currentTarget.select()}
-                      className="flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-800 font-mono focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleCopy}
-                      className="btn-press inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 px-3 py-2 text-xs font-medium text-white cursor-pointer shrink-0"
-                    >
-                      {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copied ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-                    <span>
-                      {share.downloadCount} download{share.downloadCount === 1 ? '' : 's'}
-                      {share.expiresAt
-                        ? ` · Expires ${new Date(share.expiresAt).toLocaleDateString()}`
-                        : ' · Never expires'}
-                    </span>
-                    <a
-                      href={shareUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-sky-700 font-medium hover:underline"
-                    >
-                      Open link
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleRevoke}
-                      className="btn-press inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 px-3 py-1.5 text-xs font-medium text-red-700 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Revoke link
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleCreateOrUpdate}
-                      className="btn-press inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 cursor-pointer"
-                    >
-                      {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      Update expiry
-                    </button>
-                  </div>
-                </div>
-              ) : (
+          {singleFile && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyTelegramLink}
+                className="btn-press flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedLink ? 'Link Copied' : 'Copy Telegram Link'}
+              </button>
+              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={handleCreateOrUpdate}
-                  className="btn-press w-full inline-flex items-center justify-center gap-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-white cursor-pointer"
+                  onClick={handleNativeShare}
+                  className="btn-press inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 cursor-pointer"
                 >
-                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
-                  Create Public Share Link
+                  <Share2 className="w-3.5 h-3.5 text-sky-600" />
+                  OS Share
                 </button>
               )}
-            </>
+            </div>
           )}
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search Telegram chats..."
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-sky-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200">
+            {loading ? (
+              <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin text-sky-600" />
+                Loading Telegram chats...
+              </div>
+            ) : filteredChats.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-400">No Telegram chats found.</p>
+            ) : (
+              filteredChats.map((chat) => (
+                <div key={chat.id} className="px-3 py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-slate-900 truncate">{chat.title}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{chat.subtitle}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={sendingTo !== null}
+                    onClick={() => void handleForward(chat)}
+                    className="btn-press inline-flex items-center gap-1 rounded-md bg-sky-600 hover:bg-sky-700 disabled:opacity-50 px-2.5 py-1.5 text-xs font-medium text-white cursor-pointer shrink-0"
+                  >
+                    {sendingTo === chat.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3 h-3" />
+                    )}
+                    Send
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
     </div>

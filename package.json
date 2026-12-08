@@ -1,17 +1,12 @@
 {
   "name": "telefiles",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Telegram-backed multi-user cloud storage with nested folders, folder-wise gallery, and streaming downloads",
+  "description": "Serverless Telegram-backed cloud storage (Web + Kotlin Android) connecting directly to Telegram MTProto",
   "scripts": {
-    "dev": "concurrently -n server,client -c cyan,blue \"pnpm --filter telefiles-server dev\" \"pnpm --filter telefiles-client dev\"",
-    "dev:server": "pnpm --filter telefiles-server dev",
-    "dev:client": "pnpm --filter telefiles-client dev",
-    "build": "pnpm --filter telefiles-client build && pnpm --filter telefiles-server build",
-    "start": "pnpm --filter telefiles-server start",
-    "typecheck": "pnpm --filter telefiles-server typecheck && pnpm --filter telefiles-client typecheck"
-  },
-  "devDependencies": {
-    "concurrently": "^9.1.2"
+    "dev": "pnpm --filter telefiles-client dev",
+    "build": "pnpm --filter telefiles-client build",
+    "preview": "pnpm --filter telefiles-client preview",
+    "typecheck": "pnpm --filter telefiles-client typecheck"
   }
 }

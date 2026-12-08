@@ -9,33 +9,32 @@ import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import coil.ImageLoader
-import com.telefiles.app.data.ApiException
-import com.telefiles.app.data.AuthConfigResponse
+import com.telefiles.app.data.AppUpdater
 import com.telefiles.app.data.AutoUploadPrefs
 import com.telefiles.app.data.AutoUploadScheduler
 import com.telefiles.app.data.AutoUploadSettings
 import com.telefiles.app.data.BreadcrumbItem
+import com.telefiles.app.data.CloudIndexManifest
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.data.GalleryFolderSummary
 import com.telefiles.app.data.StorageStats
-import com.telefiles.app.data.TelefilesApi
+import com.telefiles.app.data.TdAuthState
+import com.telefiles.app.data.TdLibManager
+import com.telefiles.app.data.TelegramApiCreds
+import com.telefiles.app.data.UpdateReleaseInfo
 import com.telefiles.app.data.UserProfile
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class AuthStep { PHONE, CODE, PASSWORD }
-enum class LoginMethod { PHONE, QR }
 enum class MainTab { FILES, GALLERY }
 
 data class TransferProgress(
@@ -45,26 +44,17 @@ data class TransferProgress(
     val isUpload: Boolean,
 )
 
+data class ShareFileEvent(
+    val uri: Uri,
+    val mimeType: String,
+    val fileName: String,
+)
+
 data class TelefilesUiState(
-    val checkingAuth: Boolean = false,
-    val serverUrl: String = "",
-    val serverReachable: Boolean? = null,
-    val checkingServer: Boolean = false,
-    val authConfig: AuthConfigResponse = AuthConfigResponse(),
-    val authMode: String = "telegram",
-    val loginMethod: LoginMethod = LoginMethod.PHONE,
-    val authStep: AuthStep = AuthStep.PHONE,
+    val creds: TelegramApiCreds? = null,
+    val authState: TdAuthState = TdAuthState.Idle,
     val authLoading: Boolean = false,
     val authError: String? = null,
-    val qrId: String? = null,
-    val qrUrl: String? = null,
-    val qrLoading: Boolean = false,
-    val qrStatusText: String = "",
-    val pendingLoginToken: String = "",
-    val pendingPhone: String = "",
-    val pendingIsViaApp: Boolean = true,
-    val pendingSandboxHint: String? = null,
-    val pendingPasswordHint: String? = null,
 
     val user: UserProfile? = null,
     val stats: StorageStats = StorageStats(),
@@ -77,24 +67,28 @@ data class TelefilesUiState(
     val gallerySubfolders: List<GalleryFolderSummary> = emptyList(),
     val galleryMedia: List<FileItem> = emptyList(),
     val searchQuery: String = "",
-    val loadingContent: Boolean = false,
+    val syncing: Boolean = false,
     val transfer: TransferProgress? = null,
     val autoUpload: AutoUploadSettings = AutoUploadSettings(),
+
+    // In-app updater state
+    val githubToken: String = "",
+    val checkingUpdate: Boolean = false,
+    val updateInfo: UpdateReleaseInfo? = null,
+    val updateError: String? = null,
+    val updateDownloadProgress: Float? = null,
 )
 
 class TelefilesViewModel(application: Application) : AndroidViewModel(application) {
-    val api = TelefilesApi(application.applicationContext)
+    val tdlib = TdLibManager.getInstance(application.applicationContext)
     private val autoUploadPrefs = AutoUploadPrefs(application.applicationContext)
-
-    val imageLoader: ImageLoader = ImageLoader.Builder(application.applicationContext)
-        .okHttpClient(api.httpClient)
-        .crossfade(180)
-        .build()
+    private val updater = AppUpdater(application.applicationContext)
 
     private val _state = MutableStateFlow(
         TelefilesUiState(
-            serverUrl = api.baseUrl,
+            creds = tdlib.getSavedCredentials(),
             autoUpload = autoUploadPrefs.getSettings(),
+            githubToken = updater.getSavedToken(),
         ),
     )
     val state: StateFlow<TelefilesUiState> = _state.asStateFlow()
@@ -102,33 +96,517 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    private val _shareEvents = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 4)
-    val shareEvents: SharedFlow<Pair<String, String>> = _shareEvents.asSharedFlow()
+    private val _shareFileEvents = MutableSharedFlow<ShareFileEvent>(extraBufferCapacity = 4)
+    val shareFileEvents: SharedFlow<ShareFileEvent> = _shareFileEvents.asSharedFlow()
 
-    private var searchJob: Job? = null
-    private var qrPollJob: Job? = null
     private var mediaObserver: ContentObserver? = null
 
     init {
-        bootstrap()
+        tdlib.startIfConfigured()
+
+        viewModelScope.launch {
+            tdlib.authState.collect { auth ->
+                _state.update { it.copy(authState = auth, authLoading = false) }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(tdlib.userProfile, tdlib.manifest) { user, manifest -> user to manifest }
+                .collect { (user, manifest) ->
+                    applyManifestAndUser(user, manifest)
+                    if (user != null && autoUploadPrefs.getSettings().enabled) {
+                        AutoUploadScheduler.scheduleMediaObserver(getApplication())
+                        registerForegroundObserver()
+                    }
+                }
+        }
     }
 
     override fun onCleared() {
         super.onCleared()
-        stopQrPolling()
         unregisterForegroundObserver()
     }
 
+    private fun emitMessage(msg: String) {
+        _messages.tryEmit(msg)
+    }
+
+    private fun applyManifestAndUser(user: UserProfile?, manifest: CloudIndexManifest) {
+        val current = _state.value
+        val folderId = current.currentFolderId
+        val q = current.searchQuery.trim().lowercase()
+
+        val allFolders = manifest.folders
+            .sortedBy { it.name.lowercase() }
+            .map { tdlib.enrichFolder(it, manifest) }
+
+        val visibleFolders = (
+            if (q.isNotEmpty()) manifest.folders.filter { it.name.lowercase().contains(q) }
+            else manifest.folders.filter { it.parentId == folderId }
+        ).sortedBy { it.name.lowercase() }.map { tdlib.enrichFolder(it, manifest) }
+
+        val visibleFiles = (
+            if (q.isNotEmpty()) manifest.files.filter { it.name.lowercase().contains(q) }
+            else manifest.files.filter { it.folderId == folderId }
+        ).sortedByDescending { it.createdAt }.map { toFileItem(it) }
+
+        val gallerySubfolders = manifest.folders
+            .filter { it.parentId == folderId }
+            .sortedBy { it.name.lowercase() }
+            .map { folder ->
+                val enriched = tdlib.enrichFolder(folder, manifest)
+                val subIds = tdlib.getDescendantFolderIds(folder.id, manifest.folders)
+                val previews = manifest.files
+                    .filter { it.folderId != null && it.folderId in subIds && (it.mediaKind == "image" || it.mediaKind == "video") }
+                    .sortedByDescending { it.createdAt }
+                    .take(4)
+                    .map { toFileItem(it) }
+                GalleryFolderSummary(
+                    id = enriched.id,
+                    name = enriched.name,
+                    parentId = enriched.parentId,
+                    fileCount = enriched.fileCount,
+                    subfolderCount = enriched.subfolderCount,
+                    mediaCount = enriched.mediaCount,
+                    totalBytes = enriched.totalBytes,
+                    previewFiles = previews,
+                )
+            }
+
+        val galleryMedia = manifest.files
+            .filter { it.folderId == folderId && (it.mediaKind == "image" || it.mediaKind == "video") }
+            .sortedByDescending { it.createdAt }
+            .map { toFileItem(it) }
+
+        val stats = StorageStats(
+            totalFiles = manifest.files.size,
+            totalFolders = manifest.folders.size,
+            totalBytes = manifest.files.sumOf { it.size },
+            imageCount = manifest.files.count { it.mediaKind == "image" },
+            videoCount = manifest.files.count { it.mediaKind == "video" },
+        )
+
+        _state.update {
+            it.copy(
+                user = user,
+                stats = stats,
+                breadcrumbs = tdlib.buildBreadcrumbs(folderId, manifest.folders),
+                allFolders = allFolders,
+                folders = visibleFolders,
+                files = visibleFiles,
+                gallerySubfolders = gallerySubfolders,
+                galleryMedia = galleryMedia,
+                autoUpload = autoUploadPrefs.getSettings(),
+            )
+        }
+    }
+
+    private fun toFileItem(rec: com.telefiles.app.data.StoredFileRecord): FileItem = FileItem(
+        id = rec.id,
+        folderId = rec.folderId,
+        name = rec.name,
+        mimeType = rec.mimeType,
+        size = rec.size,
+        mediaKind = rec.mediaKind,
+        width = rec.width,
+        height = rec.height,
+        telegramMessageId = rec.telegramMessageId,
+        createdAt = rec.createdAt,
+        updatedAt = rec.updatedAt,
+    )
+
+    // --- Telegram Direct Auth ---
+    fun saveTelegramCredentials(apiIdStr: String, apiHash: String) {
+        val apiId = apiIdStr.trim().toIntOrNull()
+        if (apiId == null || apiId <= 0) {
+            _state.update { it.copy(authError = "Enter a valid numeric Telegram API ID.") }
+            return
+        }
+        try {
+            val saved = tdlib.saveCredentials(apiId, apiHash)
+            _state.update { it.copy(creds = saved, authError = null) }
+            tdlib.ensureClientStarted(saved)
+            emitMessage("Telegram API credentials saved")
+        } catch (e: Exception) {
+            _state.update { it.copy(authError = e.message ?: "Invalid Telegram API credentials") }
+        }
+    }
+
+    // Unauthenticated Mobile scans PC's telefiles://pair?apiId=...&apiHash=...&phone=... QR!
+    fun handleScannedPairQrOnLogin(scannedText: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            try {
+                val uri = Uri.parse(scannedText.trim())
+                if (uri.scheme != "telefiles" || uri.host != "pair") {
+                    throw IllegalArgumentException("Scan the 'Link Mobile via QR Code' shown on your logged-in Telefiles PC.")
+                }
+                val apiId = uri.getQueryParameter("apiId")?.toIntOrNull()
+                    ?: throw IllegalArgumentException("QR code missing Telegram API ID.")
+                val apiHash = uri.getQueryParameter("apiHash")?.takeIf { it.length >= 16 }
+                    ?: throw IllegalArgumentException("QR code missing Telegram API Hash.")
+                val phone = uri.getQueryParameter("phone")?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalArgumentException("QR code missing phone number.")
+
+                val saved = tdlib.saveCredentials(apiId, apiHash)
+                _state.update { it.copy(creds = saved) }
+                tdlib.waitUntilReadyForPhone(saved)
+
+                if (tdlib.authState.value is TdAuthState.WaitPhoneNumber) {
+                    tdlib.sendPhoneNumber(phone)
+                    emitMessage("Code sent! Enter the 5-digit code shown on your PC.")
+                }
+                _state.update { it.copy(authLoading = false) }
+            } catch (e: Exception) {
+                _state.update { it.copy(authLoading = false, authError = e.message ?: "Could not parse PC QR code") }
+            }
+        }
+    }
+
+    // Logged-in Mobile scans unauthenticated PC's tg://login?token=... QR -> authorizes PC!
+    fun handleScannedPcLoginQr(scannedText: String) {
+        viewModelScope.launch {
+            try {
+                tdlib.confirmPcQrLogin(scannedText)
+                emitMessage("PC signed in successfully!")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Could not authorize PC QR code")
+            }
+        }
+    }
+
+    fun sendPhoneNumber(phone: String) {
+        val creds = tdlib.getSavedCredentials()
+        if (creds == null) {
+            _state.update { it.copy(authError = "Save your Telegram API ID & Hash first.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            try {
+                tdlib.waitUntilReadyForPhone(creds)
+                tdlib.sendPhoneNumber(phone)
+            } catch (e: Exception) {
+                _state.update { it.copy(authLoading = false, authError = e.message ?: "Failed to send verification code") }
+            }
+        }
+    }
+
+    fun submitAuthCode(code: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            try {
+                tdlib.submitAuthCode(code)
+            } catch (e: Exception) {
+                _state.update { it.copy(authLoading = false, authError = e.message ?: "Invalid verification code") }
+            }
+        }
+    }
+
+    fun submitAuthPassword(password: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(authLoading = true, authError = null) }
+            try {
+                tdlib.submitAuthPassword(password)
+            } catch (e: Exception) {
+                _state.update { it.copy(authLoading = false, authError = e.message ?: "Incorrect cloud password") }
+            }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            unregisterForegroundObserver()
+            AutoUploadScheduler.cancel(getApplication())
+            tdlib.logout()
+            _state.update { it.copy(currentFolderId = null, searchQuery = "", user = null) }
+            emitMessage("Signed out from Telegram")
+        }
+    }
+
+    // --- Navigation & Sync ---
+    fun selectTab(tab: MainTab) {
+        _state.update { it.copy(activeTab = tab, searchQuery = "") }
+        applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+    }
+
+    fun navigateToFolder(folderId: String?, switchToTab: MainTab? = null) {
+        _state.update {
+            it.copy(
+                currentFolderId = folderId,
+                activeTab = switchToTab ?: it.activeTab,
+                searchQuery = "",
+            )
+        }
+        applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+    }
+
+    fun updateSearch(query: String) {
+        _state.update { it.copy(searchQuery = query) }
+        applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+    }
+
+    fun syncFromTelegram() {
+        viewModelScope.launch {
+            _state.update { it.copy(syncing = true) }
+            try {
+                tdlib.loadCloudIndex()
+                emitMessage("Synced with Telegram Cloud")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Sync failed")
+            } finally {
+                _state.update { it.copy(syncing = false) }
+            }
+        }
+    }
+
+    // --- Folder & File CRUD ---
+    fun createFolder(name: String) {
+        viewModelScope.launch {
+            try {
+                tdlib.createFolder(name, _state.value.currentFolderId)
+                emitMessage("Folder \"$name\" created")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Could not create folder")
+            }
+        }
+    }
+
+    fun renameFolder(folderId: String, newName: String) {
+        viewModelScope.launch {
+            try {
+                tdlib.renameFolder(folderId, newName)
+                emitMessage("Renamed to \"$newName\"")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Rename failed")
+            }
+        }
+    }
+
+    fun moveFolder(folderId: String, targetParentId: String?) {
+        viewModelScope.launch {
+            try {
+                tdlib.moveFolder(folderId, targetParentId)
+                emitMessage("Folder moved")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Move failed")
+            }
+        }
+    }
+
+    fun deleteFolder(folder: FolderItem) {
+        viewModelScope.launch {
+            try {
+                tdlib.deleteFolder(folder.id)
+                if (_state.value.currentFolderId == folder.id) {
+                    _state.update { it.copy(currentFolderId = folder.parentId) }
+                }
+                emitMessage("Deleted \"${folder.name}\"")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Delete failed")
+            }
+        }
+    }
+
+    fun renameFile(fileId: String, newName: String) {
+        viewModelScope.launch {
+            try {
+                tdlib.renameFile(fileId, newName)
+                emitMessage("Renamed to \"$newName\"")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Rename failed")
+            }
+        }
+    }
+
+    fun moveFile(fileId: String, targetFolderId: String?) {
+        viewModelScope.launch {
+            try {
+                tdlib.moveFile(fileId, targetFolderId)
+                emitMessage("File moved")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Move failed")
+            }
+        }
+    }
+
+    fun deleteFile(file: FileItem) {
+        viewModelScope.launch {
+            try {
+                tdlib.deleteFile(file.id)
+                emitMessage("Deleted \"${file.name}\"")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Delete failed")
+            }
+        }
+    }
+
+    // --- Uploads (Multiple Files + Whole Folder Tree) ---
+    fun uploadFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val targetFolderId = _state.value.currentFolderId
+        viewModelScope.launch {
+            var uploaded = 0
+            for ((idx, uri) in uris.withIndex()) {
+                val meta = tdlib.queryUriMeta(uri)
+                _state.update {
+                    it.copy(
+                        transfer = TransferProgress(
+                            label = "Uploading ${idx + 1} of ${uris.size}",
+                            fileName = meta.name,
+                            progress = 0.05f,
+                            isUpload = true,
+                        ),
+                    )
+                }
+                try {
+                    tdlib.uploadUri(
+                        uri = uri,
+                        folderId = targetFolderId,
+                        saveIndexImmediately = false,
+                        onProgress = { pct ->
+                            _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                        },
+                    )
+                    uploaded++
+                } catch (e: Exception) {
+                    emitMessage(e.message ?: "Upload failed for ${meta.name}")
+                }
+            }
+            if (uploaded > 0) {
+                runCatching { tdlib.flushCloudIndex() }
+                emitMessage(if (uploaded == 1) "Uploaded to Telegram Cloud" else "Uploaded $uploaded files to Telegram Cloud")
+            }
+            _state.update { it.copy(transfer = null) }
+        }
+    }
+
+    fun uploadFolderTree(treeUri: Uri) {
+        val rootDoc = DocumentFile.fromTreeUri(getApplication(), treeUri)
+        if (rootDoc == null || !rootDoc.exists()) {
+            emitMessage("Could not access selected folder")
+            return
+        }
+        val baseFolderId = _state.value.currentFolderId
+        viewModelScope.launch {
+            val collected = mutableListOf<Pair<List<String>, DocumentFile>>()
+            fun walk(dir: DocumentFile, relPath: List<String>) {
+                for (child in dir.listFiles()) {
+                    val name = child.name ?: continue
+                    if (name.startsWith(".")) continue
+                    if (child.isDirectory) walk(child, relPath + name)
+                    else if (child.isFile) collected.add(relPath to child)
+                }
+            }
+
+            val topName = rootDoc.name?.takeIf { it.isNotBlank() } ?: "Uploaded Folder"
+            walk(rootDoc, listOf(topName))
+
+            if (collected.isEmpty()) {
+                runCatching { tdlib.createFolder(topName, baseFolderId) }
+                emitMessage("Created empty folder \"$topName\"")
+                return@launch
+            }
+
+            var uploaded = 0
+            for ((idx, pair) in collected.withIndex()) {
+                val (relFolders, docFile) = pair
+                val fileName = docFile.name ?: "file_${idx + 1}"
+                _state.update {
+                    it.copy(
+                        transfer = TransferProgress(
+                            label = "Uploading folder (${idx + 1}/${collected.size})",
+                            fileName = "${relFolders.joinToString("/")}/$fileName",
+                            progress = 0.05f,
+                            isUpload = true,
+                        ),
+                    )
+                }
+                try {
+                    val destFolderId = tdlib.ensureFolderPath(baseFolderId, relFolders)
+                    tdlib.uploadUri(
+                        uri = docFile.uri,
+                        folderId = destFolderId,
+                        saveIndexImmediately = false,
+                        onProgress = { pct ->
+                            _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                        },
+                    )
+                    uploaded++
+                } catch (e: Exception) {
+                    emitMessage(e.message ?: "Failed to upload $fileName")
+                }
+            }
+
+            if (uploaded > 0) {
+                runCatching { tdlib.flushCloudIndex() }
+                emitMessage("Uploaded \"$topName\" ($uploaded files)")
+            }
+            _state.update { it.copy(transfer = null) }
+        }
+    }
+
+    // --- Downloads & Native File Sharing ---
+    fun downloadFile(file: FileItem) {
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    transfer = TransferProgress(
+                        label = "Downloading from Telegram",
+                        fileName = file.name,
+                        progress = 0.05f,
+                        isUpload = false,
+                    ),
+                )
+            }
+            try {
+                val saved = tdlib.saveToDeviceDownloads(file) { pct ->
+                    _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                }
+                emitMessage("Saved to $saved")
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Download failed")
+            } finally {
+                _state.update { it.copy(transfer = null) }
+            }
+        }
+    }
+
+    fun shareFile(file: FileItem) {
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    transfer = TransferProgress(
+                        label = "Preparing file to share",
+                        fileName = file.name,
+                        progress = 0.1f,
+                        isUpload = false,
+                    ),
+                )
+            }
+            try {
+                val shareUri = tdlib.prepareShareUri(file) { pct ->
+                    _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
+                }
+                _shareFileEvents.tryEmit(ShareFileEvent(shareUri, file.mimeType, file.name))
+            } catch (e: Exception) {
+                emitMessage(e.message ?: "Could not prepare file for sharing")
+            } finally {
+                _state.update { it.copy(transfer = null) }
+            }
+        }
+    }
+
+    // --- Auto-Upload New Pictures ---
     private fun registerForegroundObserver() {
         if (mediaObserver != null) return
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                if (autoUploadPrefs.getSettings().enabled && _state.value.user != null) {
+                if (autoUploadPrefs.getSettings().enabled && tdlib.userProfile.value != null) {
                     AutoUploadScheduler.triggerImmediateSync(getApplication())
                     viewModelScope.launch {
                         delay(3500)
                         _state.update { it.copy(autoUpload = autoUploadPrefs.getSettings()) }
-                        refreshAll()
                     }
                 }
             }
@@ -150,394 +628,25 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         mediaObserver = null
     }
 
-    private fun emitMessage(msg: String) {
-        _messages.tryEmit(msg)
-    }
-
-    fun bootstrap() {
-        viewModelScope.launch {
-            val hasCookie = api.cookieJar.hasSession()
-            // Never block launch on a loading screen when the user isn't logged in yet
-            _state.update {
-                it.copy(
-                    checkingAuth = hasCookie,
-                    checkingServer = true,
-                    authError = null,
-                )
-            }
-
-            if (hasCookie) {
-                val me = withTimeoutOrNull(6000L) {
-                    runCatching { api.me() }.getOrNull()
-                }
-                if (me != null) {
-                    _state.update {
-                        it.copy(
-                            checkingAuth = false,
-                            checkingServer = false,
-                            serverReachable = true,
-                            user = me.user,
-                            stats = me.stats,
-                            autoUpload = autoUploadPrefs.getSettings(),
-                        )
-                    }
-                    if (autoUploadPrefs.getSettings().enabled) {
-                        AutoUploadScheduler.scheduleMediaObserver(getApplication())
-                        registerForegroundObserver()
-                    }
-                    refreshAll()
-                    return@launch
-                }
-                _state.update { it.copy(checkingAuth = false, user = null) }
-            }
-
-            // Probe server config in the background while Sign-in screen is already interactive
-            val cfgResult = withTimeoutOrNull(6000L) {
-                runCatching { api.getAuthConfig() }
-            }
-            if (cfgResult != null && cfgResult.isSuccess) {
-                _state.update {
-                    it.copy(
-                        checkingServer = false,
-                        serverReachable = true,
-                        authConfig = cfgResult.getOrThrow(),
-                    )
-                }
-            } else {
-                _state.update {
-                    it.copy(
-                        checkingServer = false,
-                        serverReachable = false,
-                    )
-                }
-            }
-        }
-    }
-
-    fun skipAuthLoading() {
-        _state.update { it.copy(checkingAuth = false, serverReachable = false) }
-    }
-
-    fun updateServerUrl(url: String) {
-        api.setServerUrl(url)
-        _state.update {
-            it.copy(
-                serverUrl = api.baseUrl,
-                checkingServer = true,
-                serverReachable = null,
-                authError = null,
-            )
-        }
-        viewModelScope.launch {
-            val res = withTimeoutOrNull(6000L) {
-                runCatching { api.getAuthConfig() }
-            }
-            if (res != null && res.isSuccess) {
-                val cfg = res.getOrThrow()
-                _state.update {
-                    it.copy(
-                        checkingServer = false,
-                        serverReachable = true,
-                        authConfig = cfg,
-                        authError = null,
-                    )
-                }
-                emitMessage("Connected to ${api.baseUrl}")
-                if (_state.value.loginMethod == LoginMethod.QR) {
-                    startQrLogin()
-                }
-            } else {
-                val errMsg = res?.exceptionOrNull()?.message
-                    ?: "Timed out connecting to ${api.baseUrl}. Ensure your server is running and both devices are on the same Wi-Fi."
-                _state.update {
-                    it.copy(
-                        checkingServer = false,
-                        serverReachable = false,
-                        authError = errMsg,
-                    )
-                }
-            }
-        }
-    }
-
-    fun setAuthMode(mode: String) {
-        _state.update { it.copy(authMode = mode, authError = null) }
-        if (_state.value.loginMethod == LoginMethod.QR) {
-            startQrLogin()
-        }
-    }
-
-    fun setLoginMethod(method: LoginMethod) {
-        _state.update { it.copy(loginMethod = method, authError = null) }
-        if (method == LoginMethod.QR) {
-            startQrLogin()
-        } else {
-            stopQrPolling()
-        }
-    }
-
-    fun stopQrPolling() {
-        qrPollJob?.cancel()
-        qrPollJob = null
-    }
-
-    fun startQrLogin() {
-        stopQrPolling()
-        val mode = _state.value.authMode
-        if (mode == "telegram" && !_state.value.authConfig.telegramConfigured) {
-            _state.update {
-                it.copy(
-                    qrId = null,
-                    qrUrl = null,
-                    qrLoading = false,
-                    qrStatusText = "Save Telegram API credentials above first.",
-                )
-            }
-            return
-        }
-        viewModelScope.launch {
-            _state.update { it.copy(qrLoading = true, authError = null, qrUrl = null, qrId = null) }
-            try {
-                val started = api.startQrLogin(mode)
-                _state.update {
-                    it.copy(
-                        qrLoading = false,
-                        qrId = started.qrId,
-                        qrUrl = started.qrUrl,
-                        qrStatusText = if (mode == "sandbox") "Ready to simulate Telegram QR scan" else "Scan from Telegram → Settings → Devices → Link Desktop Device",
-                    )
-                }
-                beginQrPolling(started.qrId)
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(qrLoading = false, authError = e.message ?: "Failed to start QR login")
-                }
-            }
-        }
-    }
-
-    private fun beginQrPolling(qrId: String) {
-        stopQrPolling()
-        qrPollJob = viewModelScope.launch {
-            while (true) {
-                delay(2000)
-                val status = runCatching { api.pollQrStatus(qrId) }.getOrNull() ?: continue
-                when (status.status) {
-                    "authenticated" -> {
-                        val authUser = status.user
-                        if (authUser != null) {
-                            stopQrPolling()
-                            _state.update {
-                                it.copy(
-                                    authStep = AuthStep.PHONE,
-                                    loginMethod = LoginMethod.PHONE,
-                                    qrId = null,
-                                    qrUrl = null,
-                                    user = authUser,
-                                    stats = status.stats ?: StorageStats(),
-                                    currentFolderId = null,
-                                    activeTab = MainTab.FILES,
-                                    autoUpload = autoUploadPrefs.getSettings(),
-                                )
-                            }
-                            emitMessage("Signed in as ${authUser.firstName}")
-                            refreshAll()
-                            return@launch
-                        }
-                    }
-                    "password_required" -> {
-                        stopQrPolling()
-                        _state.update {
-                            it.copy(
-                                authStep = AuthStep.PASSWORD,
-                                pendingLoginToken = status.loginToken.orEmpty(),
-                                pendingPasswordHint = status.passwordHint,
-                                qrId = null,
-                                qrUrl = null,
-                            )
-                        }
-                        return@launch
-                    }
-                    "expired" -> {
-                        startQrLogin()
-                        return@launch
-                    }
-                    "pending" -> {
-                        if (!status.qrUrl.isNullOrBlank()) {
-                            _state.update { it.copy(qrUrl = status.qrUrl) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun approveSandboxQr() {
-        val qrId = _state.value.qrId ?: return
-        viewModelScope.launch {
-            runCatching { api.approveSandboxQr(qrId) }
-                .onSuccess {
-                    _state.update { it.copy(qrStatusText = "QR scan confirmed — signing you in...") }
-                }
-                .onFailure { e ->
-                    _state.update { it.copy(authError = e.message ?: "Could not confirm QR") }
-                }
-        }
-    }
-
-    fun resetAuthToPhone() {
-        stopQrPolling()
-        _state.update { it.copy(authStep = AuthStep.PHONE, authError = null) }
-    }
-
-    fun saveTelegramCredentials(apiIdStr: String, apiHash: String) {
-        val apiId = apiIdStr.trim().toIntOrNull()
-        if (apiId == null || apiId <= 0) {
-            _state.update { it.copy(authError = "Enter a valid numeric Telegram API ID.") }
-            return
-        }
-        viewModelScope.launch {
-            _state.update { it.copy(authLoading = true, authError = null) }
-            try {
-                api.saveTelegramCredentials(apiId, apiHash)
-                val cfg = api.getAuthConfig()
-                _state.update { it.copy(authLoading = false, authConfig = cfg) }
-                emitMessage("Telegram API credentials saved")
-            } catch (e: Exception) {
-                _state.update { it.copy(authLoading = false, authError = e.message ?: "Failed to save credentials") }
-            }
-        }
-    }
-
-    fun sendCode(phone: String) {
-        viewModelScope.launch {
-            _state.update { it.copy(authLoading = true, authError = null) }
-            try {
-                val res = api.sendCode(phone, _state.value.authMode)
-                _state.update {
-                    it.copy(
-                        authLoading = false,
-                        authStep = AuthStep.CODE,
-                        pendingLoginToken = res.loginToken,
-                        pendingPhone = res.phoneNumber,
-                        pendingIsViaApp = res.isCodeViaApp,
-                        pendingSandboxHint = res.sandboxHint,
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update { it.copy(authLoading = false, authError = e.message ?: "Failed to send code") }
-            }
-        }
-    }
-
-    fun verifyCode(code: String) {
-        viewModelScope.launch {
-            _state.update { it.copy(authLoading = true, authError = null) }
-            try {
-                val res = api.verifyCode(_state.value.pendingLoginToken, code)
-                if (res.status == "password_required") {
-                    _state.update {
-                        it.copy(
-                            authLoading = false,
-                            authStep = AuthStep.PASSWORD,
-                            pendingPasswordHint = res.passwordHint,
-                        )
-                    }
-                } else if (res.user != null) {
-                    _state.update {
-                        it.copy(
-                            authLoading = false,
-                            authStep = AuthStep.PHONE,
-                            user = res.user,
-                            stats = res.stats ?: StorageStats(),
-                            currentFolderId = null,
-                            activeTab = MainTab.FILES,
-                        )
-                    }
-                    emitMessage("Signed in as ${res.user.firstName}")
-                    refreshAll()
-                }
-            } catch (e: Exception) {
-                _state.update { it.copy(authLoading = false, authError = e.message ?: "Verification failed") }
-            }
-        }
-    }
-
-    fun verifyPassword(password: String) {
-        viewModelScope.launch {
-            _state.update { it.copy(authLoading = true, authError = null) }
-            try {
-                val res = api.verifyPassword(_state.value.pendingLoginToken, password)
-                if (res.user != null) {
-                    _state.update {
-                        it.copy(
-                            authLoading = false,
-                            authStep = AuthStep.PHONE,
-                            user = res.user,
-                            stats = res.stats ?: StorageStats(),
-                            currentFolderId = null,
-                            activeTab = MainTab.FILES,
-                        )
-                    }
-                    emitMessage("Signed in as ${res.user.firstName}")
-                    refreshAll()
-                }
-            } catch (e: Exception) {
-                _state.update { it.copy(authLoading = false, authError = e.message ?: "Invalid password") }
-            }
-        }
-    }
-
-    fun logout() {
-        viewModelScope.launch {
-            stopQrPolling()
-            unregisterForegroundObserver()
-            AutoUploadScheduler.cancel(getApplication())
-            api.logout()
-            _state.update {
-                TelefilesUiState(
-                    checkingAuth = false,
-                    serverUrl = api.baseUrl,
-                    authConfig = it.authConfig,
-                    autoUpload = autoUploadPrefs.getSettings(),
-                )
-            }
-            emitMessage("Signed out")
-        }
-    }
-
-    fun shareItem(targetType: String, targetId: String, targetName: String) {
-        viewModelScope.launch {
-            try {
-                val share = api.createShareLink(targetType, targetId, expiresInHours = null)
-                val url = api.publicShareUrl(share.token)
-                _shareEvents.tryEmit(targetName to url)
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Could not create share link")
-            }
-        }
-    }
-
     fun configureAutoUpload(enabled: Boolean, targetFolderId: String?, targetFolderName: String) {
         viewModelScope.launch {
             var resolvedId = targetFolderId
             var resolvedName = targetFolderName
             if (enabled && resolvedId == null) {
-                val existing = _state.value.allFolders.firstOrNull {
+                val existing = tdlib.manifest.value.folders.firstOrNull {
                     it.parentId == null && it.name.equals("Camera Uploads", ignoreCase = true)
                 }
                 if (existing != null) {
                     resolvedId = existing.id
                     resolvedName = existing.name
                 } else {
-                    val created = runCatching { api.createFolder("Camera Uploads", null) }.getOrNull()
+                    val created = runCatching { tdlib.createFolder("Camera Uploads", null) }.getOrNull()
                     if (created != null) {
                         resolvedId = created.id
                         resolvedName = created.name
                     }
                 }
             }
-
             autoUploadPrefs.setEnabled(enabled, resolvedId, resolvedName)
             _state.update { it.copy(autoUpload = autoUploadPrefs.getSettings()) }
 
@@ -545,7 +654,6 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                 AutoUploadScheduler.scheduleMediaObserver(getApplication())
                 registerForegroundObserver()
                 emitMessage("Auto-upload enabled → $resolvedName")
-                refreshAll()
             } else {
                 AutoUploadScheduler.cancel(getApplication())
                 unregisterForegroundObserver()
@@ -556,368 +664,53 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun syncNewPhotosNow() {
         if (!autoUploadPrefs.getSettings().enabled) {
-            emitMessage("Enable Auto-upload first")
+            emitMessage("Enable Auto-Upload first")
             return
         }
         AutoUploadScheduler.triggerImmediateSync(getApplication())
-        emitMessage("Checking for new pictures to upload...")
+        emitMessage("Checking for new pictures to back up...")
         viewModelScope.launch {
             delay(3000)
             _state.update { it.copy(autoUpload = autoUploadPrefs.getSettings()) }
-            refreshAll()
         }
     }
 
-    fun uploadFolderTree(treeUri: Uri) {
-        val currentUser = _state.value.user ?: return
-        val rootDoc = DocumentFile.fromTreeUri(getApplication(), treeUri)
-        if (rootDoc == null || !rootDoc.exists()) {
-            emitMessage("Could not access selected folder")
-            return
-        }
-        val baseFolderId = _state.value.currentFolderId
+    // --- In-App Update Checker ---
+    fun saveGithubToken(token: String) {
+        updater.saveToken(token)
+        _state.update { it.copy(githubToken = updater.getSavedToken(), updateError = null) }
+        emitMessage(if (token.isBlank()) "GitHub token cleared" else "GitHub token saved")
+    }
 
+    fun checkForUpdates() {
         viewModelScope.launch {
-            val collected = mutableListOf<Pair<List<String>, DocumentFile>>()
-            fun walk(dir: DocumentFile, relPath: List<String>) {
-                for (child in dir.listFiles()) {
-                    val name = child.name ?: continue
-                    if (name.startsWith(".")) continue
-                    if (child.isDirectory) {
-                        walk(child, relPath + name)
-                    } else if (child.isFile) {
-                        collected.add(relPath to child)
-                    }
+            _state.update { it.copy(checkingUpdate = true, updateError = null) }
+            try {
+                val info = updater.checkForUpdates()
+                _state.update { it.copy(checkingUpdate = false, updateInfo = info) }
+            } catch (e: Exception) {
+                _state.update { it.copy(checkingUpdate = false, updateError = e.message ?: "Update check failed") }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = _state.value.updateInfo ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(updateDownloadProgress = 0.05f, updateError = null) }
+            try {
+                val apkFile = updater.downloadApk(info) { pct ->
+                    _state.update { it.copy(updateDownloadProgress = pct) }
                 }
-            }
-
-            val topName = rootDoc.name?.takeIf { it.isNotBlank() } ?: "Uploaded Folder"
-            walk(rootDoc, listOf(topName))
-
-            if (collected.isEmpty()) {
-                // Still create the empty folder so user sees it
-                runCatching { api.createFolder(topName, baseFolderId) }
-                emitMessage("Created empty folder \"$topName\"")
-                refreshAll()
-                return@launch
-            }
-
-            val folderCache = mutableMapOf<String, String>()
-            val knownFolders = _state.value.allFolders.toMutableList()
-
-            suspend fun ensurePath(segments: List<String>): String? {
-                var parentId = baseFolderId
-                var key = baseFolderId ?: "__root__"
-                for (seg in segments) {
-                    key = "$key/${seg.lowercase()}"
-                    val cached = folderCache[key]
-                    if (cached != null) {
-                        parentId = cached
-                        continue
-                    }
-                    val existing = knownFolders.firstOrNull {
-                        it.parentId == parentId && it.name.equals(seg, ignoreCase = true)
-                    }
-                    if (existing != null) {
-                        folderCache[key] = existing.id
-                        parentId = existing.id
-                        continue
-                    }
-                    val created = try {
-                        api.createFolder(seg, parentId)
-                    } catch (_: Exception) {
-                        val refreshed = runCatching { api.getFolderTree().folders }.getOrDefault(emptyList())
-                        refreshed.firstOrNull {
-                            it.parentId == parentId && it.name.equals(seg, ignoreCase = true)
-                        }
-                    }
-                    if (created != null) {
-                        knownFolders.add(created)
-                        folderCache[key] = created.id
-                        parentId = created.id
-                    }
+                _state.update { it.copy(updateDownloadProgress = null) }
+                val started = updater.launchApkInstaller(apkFile)
+                if (!started) {
+                    emitMessage("Enable 'Install unknown apps' for Telefiles, then tap Install again.")
                 }
-                return parentId
-            }
-
-            var uploadedCount = 0
-            for ((index, pair) in collected.withIndex()) {
-                val (relFolders, docFile) = pair
-                val fileName = docFile.name ?: "file_${index + 1}"
+            } catch (e: Exception) {
                 _state.update {
-                    it.copy(
-                        transfer = TransferProgress(
-                            label = "Uploading folder (${index + 1}/${collected.size})",
-                            fileName = "${relFolders.joinToString("/")}/$fileName",
-                            progress = 0.05f,
-                            isUpload = true,
-                        ),
-                    )
+                    it.copy(updateDownloadProgress = null, updateError = e.message ?: "APK download failed")
                 }
-                try {
-                    val destFolderId = ensurePath(relFolders)
-                    val res = api.uploadUri(
-                        uri = docFile.uri,
-                        folderId = destFolderId,
-                        maxFileSizeBytes = currentUser.maxFileSizeBytes,
-                        isPremium = currentUser.isPremium,
-                        onProgress = { pct ->
-                            _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
-                        },
-                    )
-                    _state.update { it.copy(stats = res.stats) }
-                    uploadedCount += 1
-                } catch (e: Exception) {
-                    emitMessage(e.message ?: "Failed to upload $fileName")
-                }
-            }
-
-            _state.update { it.copy(transfer = null) }
-            if (uploadedCount > 0) {
-                emitMessage("Uploaded \"$topName\" ($uploadedCount files)")
-                refreshAll()
-            }
-        }
-    }
-
-    fun selectTab(tab: MainTab) {
-        if (_state.value.activeTab == tab) return
-        _state.update { it.copy(activeTab = tab, searchQuery = "") }
-        refreshCurrentView()
-    }
-
-    fun navigateToFolder(folderId: String?, switchToTab: MainTab? = null) {
-        _state.update {
-            it.copy(
-                currentFolderId = folderId,
-                activeTab = switchToTab ?: it.activeTab,
-                searchQuery = "",
-            )
-        }
-        refreshCurrentView()
-    }
-
-    fun updateSearch(query: String) {
-        _state.update { it.copy(searchQuery = query) }
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            delay(220)
-            refreshCurrentView()
-        }
-    }
-
-    fun refreshAll() {
-        viewModelScope.launch {
-            runCatching { api.getFolderTree() }.onSuccess { tree ->
-                _state.update { it.copy(allFolders = tree.folders, stats = tree.stats) }
-            }
-            refreshCurrentViewInternal()
-        }
-    }
-
-    fun refreshCurrentView() {
-        viewModelScope.launch { refreshCurrentViewInternal() }
-    }
-
-    private suspend fun refreshCurrentViewInternal() {
-        val current = _state.value
-        if (current.user == null) return
-        _state.update { it.copy(loadingContent = true) }
-        try {
-            if (current.activeTab == MainTab.FILES) {
-                val res = api.getFolderContents(current.currentFolderId, current.searchQuery)
-                _state.update {
-                    it.copy(
-                        loadingContent = false,
-                        breadcrumbs = res.breadcrumbs,
-                        folders = res.folders,
-                        files = res.files,
-                        stats = res.stats,
-                    )
-                }
-            } else {
-                val res = api.getGallery(current.currentFolderId)
-                _state.update {
-                    it.copy(
-                        loadingContent = false,
-                        breadcrumbs = res.breadcrumbs,
-                        gallerySubfolders = res.subfolders,
-                        galleryMedia = res.media,
-                        allFolders = res.allFolders,
-                    )
-                }
-            }
-        } catch (e: ApiException) {
-            if (e.statusCode == 401) {
-                api.cookieJar.clearSession()
-                _state.update { it.copy(loadingContent = false, user = null) }
-                emitMessage("Session expired. Sign in again.")
-            } else {
-                _state.update { it.copy(loadingContent = false) }
-                emitMessage(e.message)
-            }
-        } catch (e: Exception) {
-            _state.update { it.copy(loadingContent = false) }
-            emitMessage(e.message ?: "Failed to load folder")
-        }
-    }
-
-    fun createFolder(name: String) {
-        viewModelScope.launch {
-            try {
-                api.createFolder(name, _state.value.currentFolderId)
-                emitMessage("Folder \"$name\" created")
-                refreshAll()
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Could not create folder")
-            }
-        }
-    }
-
-    fun renameFolder(folderId: String, newName: String) {
-        viewModelScope.launch {
-            try {
-                api.renameFolder(folderId, newName)
-                emitMessage("Renamed to \"$newName\"")
-                refreshAll()
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Rename failed")
-            }
-        }
-    }
-
-    fun moveFolder(folderId: String, targetParentId: String?) {
-        viewModelScope.launch {
-            try {
-                api.moveFolder(folderId, targetParentId)
-                emitMessage("Folder moved")
-                refreshAll()
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Move failed")
-            }
-        }
-    }
-
-    fun deleteFolder(folder: FolderItem) {
-        viewModelScope.launch {
-            try {
-                api.deleteFolder(folder.id)
-                if (_state.value.currentFolderId == folder.id) {
-                    _state.update { it.copy(currentFolderId = folder.parentId) }
-                }
-                emitMessage("Deleted \"${folder.name}\"")
-                refreshAll()
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Delete failed")
-            }
-        }
-    }
-
-    fun renameFile(fileId: String, newName: String) {
-        viewModelScope.launch {
-            try {
-                api.renameFile(fileId, newName)
-                emitMessage("Renamed to \"$newName\"")
-                refreshAll()
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Rename failed")
-            }
-        }
-    }
-
-    fun moveFile(fileId: String, targetFolderId: String?) {
-        viewModelScope.launch {
-            try {
-                api.moveFile(fileId, targetFolderId)
-                emitMessage("File moved")
-                refreshAll()
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Move failed")
-            }
-        }
-    }
-
-    fun deleteFile(file: FileItem) {
-        viewModelScope.launch {
-            try {
-                api.deleteFile(file.id)
-                emitMessage("Deleted \"${file.name}\"")
-                refreshAll()
-            } catch (e: Exception) {
-                emitMessage(e.message ?: "Delete failed")
-            }
-        }
-    }
-
-    fun uploadFiles(uris: List<Uri>) {
-        val currentUser = _state.value.user ?: return
-        if (uris.isEmpty()) return
-        val targetFolderId = _state.value.currentFolderId
-
-        viewModelScope.launch {
-            var uploadedCount = 0
-            for ((index, uri) in uris.withIndex()) {
-                val meta = api.queryUriMeta(uri)
-                _state.update {
-                    it.copy(
-                        transfer = TransferProgress(
-                            label = "Uploading ${index + 1} of ${uris.size}",
-                            fileName = meta.name,
-                            progress = 0.05f,
-                            isUpload = true,
-                        ),
-                    )
-                }
-                try {
-                    val res = api.uploadUri(
-                        uri = uri,
-                        folderId = targetFolderId,
-                        maxFileSizeBytes = currentUser.maxFileSizeBytes,
-                        isPremium = currentUser.isPremium,
-                        onProgress = { pct ->
-                            _state.update { s ->
-                                s.copy(transfer = s.transfer?.copy(progress = pct))
-                            }
-                        },
-                    )
-                    _state.update { it.copy(stats = res.stats) }
-                    uploadedCount += 1
-                } catch (e: Exception) {
-                    emitMessage(e.message ?: "Failed to upload ${meta.name}")
-                }
-            }
-            _state.update { it.copy(transfer = null) }
-            if (uploadedCount > 0) {
-                emitMessage(
-                    if (uploadedCount == 1) "File uploaded successfully"
-                    else "Uploaded $uploadedCount files",
-                )
-                refreshAll()
-            }
-        }
-    }
-
-    fun downloadFile(file: FileItem) {
-        viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    transfer = TransferProgress(
-                        label = "Downloading to device",
-                        fileName = file.name,
-                        progress = 0.05f,
-                        isUpload = false,
-                    ),
-                )
-            }
-            try {
-                val savedPath = api.downloadToDevice(file) { pct ->
-                    _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
-                }
-                _state.update { it.copy(transfer = null) }
-                emitMessage("Saved to $savedPath")
-            } catch (e: Exception) {
-                _state.update { it.copy(transfer = null) }
-                emitMessage(e.message ?: "Download failed")
             }
         }
     }

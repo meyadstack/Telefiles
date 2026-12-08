@@ -17,27 +17,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -71,7 +64,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.ui.AuthScreen
-import com.telefiles.app.ui.AutoUploadDialog
 import com.telefiles.app.ui.ConfirmDeleteDialog
 import com.telefiles.app.ui.DriveScreen
 import com.telefiles.app.ui.GalleryScreen
@@ -79,18 +71,21 @@ import com.telefiles.app.ui.MainTab
 import com.telefiles.app.ui.MoveItemDialog
 import com.telefiles.app.ui.NameInputDialog
 import com.telefiles.app.ui.PreviewDialog
+import com.telefiles.app.ui.QrScannerDialog
+import com.telefiles.app.ui.SettingsDialog
 import com.telefiles.app.ui.TelefilesViewModel
 import com.telefiles.app.ui.TransferProgressBanner
 import com.telefiles.app.ui.theme.Slate50
 import com.telefiles.app.ui.theme.Slate500
 import com.telefiles.app.ui.theme.Slate900
-import com.telefiles.app.ui.theme.SuccessGreen
 import com.telefiles.app.ui.theme.TelefilesBlue
 import com.telefiles.app.ui.theme.TelefilesTheme
 
+private enum class QrScanPurpose { LOGIN_FROM_PC, AUTHORIZE_PC }
+
 private sealed interface ActiveDialog {
     data object CreateFolder : ActiveDialog
-    data object AutoUpload : ActiveDialog
+    data object Settings : ActiveDialog
     data class RenameFolder(val folder: FolderItem) : ActiveDialog
     data class MoveFolder(val folder: FolderItem) : ActiveDialog
     data class DeleteFolder(val folder: FolderItem) : ActiveDialog
@@ -119,21 +114,29 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
 
     var activeDialog by remember { mutableStateOf<ActiveDialog?>(null) }
     var previewPair by remember { mutableStateOf<Pair<FileItem, List<FileItem>>?>(null) }
+    var activeQrScan by remember { mutableStateOf<QrScanPurpose?>(null) }
+    var pendingQrPurpose by remember { mutableStateOf<QrScanPurpose?>(null) }
     var pendingAutoUploadConfig by remember { mutableStateOf<Triple<Boolean, String?, String>?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            vm.uploadFiles(uris)
-        }
+        if (uris.isNotEmpty()) vm.uploadFiles(uris)
     }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri ->
-        if (treeUri != null) {
-            vm.uploadFolderTree(treeUri)
+        if (treeUri != null) vm.uploadFolderTree(treeUri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val purpose = pendingQrPurpose
+        pendingQrPurpose = null
+        if (granted && purpose != null) {
+            activeQrScan = purpose
         }
     }
 
@@ -145,8 +148,16 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
         if (granted && pending != null) {
             vm.configureAutoUpload(pending.first, pending.second, pending.third)
         } else if (!granted) {
-            // Permission denied
             vm.configureAutoUpload(false, null, "Camera Uploads")
+        }
+    }
+
+    fun launchQrScanner(purpose: QrScanPurpose) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            activeQrScan = purpose
+        } else {
+            pendingQrPurpose = purpose
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -175,38 +186,15 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
     }
 
     LaunchedEffect(Unit) {
-        vm.shareEvents.collect { (name, shareUrl) ->
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Shared via Telefiles: $name")
-                putExtra(Intent.EXTRA_TEXT, "$name\n$shareUrl")
+        vm.shareFileEvents.collect { evt ->
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = evt.mimeType.ifBlank { "*/*" }
+                putExtra(Intent.EXTRA_STREAM, evt.uri)
+                putExtra(Intent.EXTRA_SUBJECT, evt.fileName)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(sendIntent, "Share \"$name\""))
+            context.startActivity(Intent.createChooser(shareIntent, "Share \"${evt.fileName}\""))
         }
-    }
-
-    if (state.checkingAuth) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.White),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = TelefilesBlue)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Connecting to Telefiles...", fontSize = 14.sp, color = Slate500)
-                }
-                androidx.compose.material3.TextButton(
-                    onClick = vm::skipAuthLoading,
-                    modifier = Modifier.padding(top = 12.dp),
-                ) {
-                    Text("Configure Server / Sign In", fontSize = 13.sp)
-                }
-            }
-        }
-        return
     }
 
     val user = state.user
@@ -215,196 +203,197 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
             Box(modifier = Modifier.padding(padding)) {
                 AuthScreen(
                     state = state,
-                    onUpdateServerUrl = vm::updateServerUrl,
-                    onModeChange = vm::setAuthMode,
-                    onLoginMethodChange = vm::setLoginMethod,
-                    onRefreshQr = vm::startQrLogin,
-                    onApproveSandboxQr = vm::approveSandboxQr,
                     onSaveCredentials = vm::saveTelegramCredentials,
-                    onSendCode = vm::sendCode,
-                    onVerifyCode = vm::verifyCode,
-                    onVerifyPassword = vm::verifyPassword,
-                    onBackToPhone = vm::resetAuthToPhone,
+                    onScanQrFromPc = { launchQrScanner(QrScanPurpose.LOGIN_FROM_PC) },
+                    onSendPhone = vm::sendPhoneNumber,
+                    onSubmitCode = vm::submitAuthCode,
+                    onSubmitPassword = vm::submitAuthPassword,
+                    onOpenSettings = { activeDialog = ActiveDialog.Settings },
                 )
             }
         }
-        return
+    } else {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Telefiles", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Slate900)
+                            Text(
+                                text = "${user.firstName} · ${user.storageChannelTitle}",
+                                fontSize = 11.sp,
+                                color = Slate500,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { launchQrScanner(QrScanPurpose.AUTHORIZE_PC) }) {
+                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = "Scan PC QR to sign in on PC", tint = TelefilesBlue)
+                        }
+                        IconButton(onClick = vm::syncFromTelegram) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Sync from Telegram", tint = Slate500)
+                        }
+                        IconButton(onClick = { activeDialog = ActiveDialog.Settings }) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Settings & Updates", tint = Slate500)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Slate50) {
+                    NavigationBarItem(
+                        selected = state.activeTab == MainTab.FILES,
+                        onClick = { vm.selectTab(MainTab.FILES) },
+                        icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                        label = { Text("All Files") },
+                    )
+                    NavigationBarItem(
+                        selected = state.activeTab == MainTab.GALLERY,
+                        onClick = { vm.selectTab(MainTab.GALLERY) },
+                        icon = { Icon(Icons.Rounded.Collections, contentDescription = null) },
+                        label = { Text("Folder Gallery") },
+                    )
+                }
+            },
+            floatingActionButton = {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SmallFloatingActionButton(
+                        onClick = { activeDialog = ActiveDialog.CreateFolder },
+                        containerColor = Color.White,
+                        contentColor = Slate900,
+                    ) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New folder")
+                    }
+                    SmallFloatingActionButton(
+                        onClick = { folderPicker.launch(null) },
+                        containerColor = Color.White,
+                        contentColor = TelefilesBlue,
+                    ) {
+                        Icon(Icons.Rounded.DriveFolderUpload, contentDescription = "Upload folder")
+                    }
+                    FloatingActionButton(
+                        onClick = { filePicker.launch(arrayOf("*/*")) },
+                        containerColor = TelefilesBlue,
+                        contentColor = Color.White,
+                    ) {
+                        Icon(Icons.Rounded.Upload, contentDescription = "Upload files")
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                AnimatedContent(
+                    targetState = state.activeTab,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    label = "main_tab",
+                ) { tab ->
+                    when (tab) {
+                        MainTab.FILES -> DriveScreen(
+                            state = state,
+                            tdlib = vm.tdlib,
+                            onNavigateFolder = { vm.navigateToFolder(it) },
+                            onOpenFolderGallery = { vm.navigateToFolder(it, MainTab.GALLERY) },
+                            onSearchChange = vm::updateSearch,
+                            onPreviewFile = { file, list -> previewPair = file to list },
+                            onDownloadFile = vm::downloadFile,
+                            onShareFile = vm::shareFile,
+                            onRenameFolder = { activeDialog = ActiveDialog.RenameFolder(it) },
+                            onMoveFolder = { activeDialog = ActiveDialog.MoveFolder(it) },
+                            onDeleteFolder = { activeDialog = ActiveDialog.DeleteFolder(it) },
+                            onRenameFile = { activeDialog = ActiveDialog.RenameFile(it) },
+                            onMoveFile = { activeDialog = ActiveDialog.MoveFile(it) },
+                            onDeleteFile = { activeDialog = ActiveDialog.DeleteFile(it) },
+                            onUploadClick = { filePicker.launch(arrayOf("*/*")) },
+                            onUploadFolderClick = { folderPicker.launch(null) },
+                        )
+
+                        MainTab.GALLERY -> GalleryScreen(
+                            state = state,
+                            tdlib = vm.tdlib,
+                            onNavigateFolder = { vm.navigateToFolder(it) },
+                            onOpenLightbox = { file, list -> previewPair = file to list },
+                            onDownloadFile = vm::downloadFile,
+                            onShareFile = vm::shareFile,
+                            onNewFolder = { activeDialog = ActiveDialog.CreateFolder },
+                            onUploadClick = { filePicker.launch(arrayOf("image/*", "video/*")) },
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = state.transfer != null,
+                    enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
+                    exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140)),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
+                    state.transfer?.let { transfer -> TransferProgressBanner(transfer = transfer) }
+                }
+            }
+        }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "Telefiles",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Slate900,
-                        )
-                        Text(
-                            text = "${user.firstName} · ${user.storageChannelTitle ?: "Telefiles Cloud"}",
-                            fontSize = 11.sp,
-                            color = Slate500,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { activeDialog = ActiveDialog.AutoUpload }) {
-                        Icon(
-                            imageVector = if (state.autoUpload.enabled) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
-                            contentDescription = "Auto-upload new pictures",
-                            tint = if (state.autoUpload.enabled) SuccessGreen else Slate500,
-                        )
-                    }
-                    IconButton(onClick = vm::refreshAll) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Slate500)
-                    }
-                    IconButton(onClick = vm::logout) {
-                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Sign out", tint = Slate500)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
-            )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = Slate50) {
-                NavigationBarItem(
-                    selected = state.activeTab == MainTab.FILES,
-                    onClick = { vm.selectTab(MainTab.FILES) },
-                    icon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                    label = { Text("All Files") },
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == MainTab.GALLERY,
-                    onClick = { vm.selectTab(MainTab.GALLERY) },
-                    icon = { Icon(Icons.Rounded.Collections, contentDescription = null) },
-                    label = { Text("Folder Gallery") },
-                )
-            }
-        },
-        floatingActionButton = {
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SmallFloatingActionButton(
-                    onClick = { activeDialog = ActiveDialog.CreateFolder },
-                    containerColor = Color.White,
-                    contentColor = Slate900,
-                ) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New folder")
+    // In-App Camera QR Code Scanner (Bidirectional PC <-> Mobile!)
+    activeQrScan?.let { purpose ->
+        QrScannerDialog(
+            title = if (purpose == QrScanPurpose.LOGIN_FROM_PC) "Scan QR from PC" else "Scan PC Login QR",
+            subtitle = if (purpose == QrScanPurpose.LOGIN_FROM_PC)
+                "Open Telefiles on PC → Link Mobile via QR Code and point camera at the QR."
+            else
+                "Point camera at the Telegram Login QR shown on Telefiles PC to sign in on PC.",
+            onScanned = { scanned ->
+                activeQrScan = null
+                if (purpose == QrScanPurpose.LOGIN_FROM_PC) {
+                    vm.handleScannedPairQrOnLogin(scanned)
+                } else {
+                    vm.handleScannedPcLoginQr(scanned)
                 }
-                SmallFloatingActionButton(
-                    onClick = { folderPicker.launch(null) },
-                    containerColor = Color.White,
-                    contentColor = TelefilesBlue,
-                ) {
-                    Icon(Icons.Rounded.DriveFolderUpload, contentDescription = "Upload folder")
-                }
-                FloatingActionButton(
-                    onClick = { filePicker.launch(arrayOf("*/*")) },
-                    containerColor = TelefilesBlue,
-                    contentColor = Color.White,
-                ) {
-                    Icon(Icons.Rounded.Upload, contentDescription = "Upload files")
-                }
-            }
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            AnimatedContent(
-                targetState = state.activeTab,
-                transitionSpec = {
-                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                },
-                label = "main_tab",
-            ) { tab ->
-                when (tab) {
-                    MainTab.FILES -> DriveScreen(
-                        state = state,
-                        imageLoader = vm.imageLoader,
-                        thumbnailUrlProvider = vm.api::thumbnailUrl,
-                        onNavigateFolder = { vm.navigateToFolder(it) },
-                        onOpenFolderGallery = { vm.navigateToFolder(it, MainTab.GALLERY) },
-                        onSearchChange = vm::updateSearch,
-                        onPreviewFile = { file, list -> previewPair = file to list },
-                        onDownloadFile = vm::downloadFile,
-                        onShareFolder = { vm.shareItem("folder", it.id, it.name) },
-                        onShareFile = { vm.shareItem("file", it.id, it.name) },
-                        onRenameFolder = { activeDialog = ActiveDialog.RenameFolder(it) },
-                        onMoveFolder = { activeDialog = ActiveDialog.MoveFolder(it) },
-                        onDeleteFolder = { activeDialog = ActiveDialog.DeleteFolder(it) },
-                        onRenameFile = { activeDialog = ActiveDialog.RenameFile(it) },
-                        onMoveFile = { activeDialog = ActiveDialog.MoveFile(it) },
-                        onDeleteFile = { activeDialog = ActiveDialog.DeleteFile(it) },
-                        onNewFolder = { activeDialog = ActiveDialog.CreateFolder },
-                        onUploadClick = { filePicker.launch(arrayOf("*/*")) },
-                        onUploadFolderClick = { folderPicker.launch(null) },
-                    )
-
-                    MainTab.GALLERY -> GalleryScreen(
-                        state = state,
-                        imageLoader = vm.imageLoader,
-                        thumbnailUrlProvider = vm.api::thumbnailUrl,
-                        onNavigateFolder = { vm.navigateToFolder(it) },
-                        onOpenLightbox = { file, list -> previewPair = file to list },
-                        onDownloadFile = vm::downloadFile,
-                        onShareFile = { vm.shareItem("file", it.id, it.name) },
-                        onNewFolder = { activeDialog = ActiveDialog.CreateFolder },
-                        onUploadClick = { filePicker.launch(arrayOf("image/*", "video/*")) },
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = state.transfer != null,
-                enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
-                exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140)),
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
-                state.transfer?.let { transfer ->
-                    TransferProgressBanner(transfer = transfer)
-                }
-            }
-        }
+            },
+            onDismiss = { activeQrScan = null },
+        )
     }
 
     previewPair?.let { (file, list) ->
         PreviewDialog(
             file = file,
             items = list,
-            imageLoader = vm.imageLoader,
-            streamUrlProvider = vm.api::streamUrl,
+            tdlib = vm.tdlib,
             onSelect = { previewPair = it to list },
             onDownload = vm::downloadFile,
-            onShare = { vm.shareItem("file", it.id, it.name) },
+            onShare = vm::shareFile,
             onDismiss = { previewPair = null },
         )
     }
 
     when (val dlg = activeDialog) {
+        ActiveDialog.Settings -> SettingsDialog(
+            state = state,
+            onDismiss = { activeDialog = null },
+            onScanPcQr = { launchQrScanner(QrScanPurpose.AUTHORIZE_PC) },
+            onSaveAutoUpload = ::requestAutoUploadSave,
+            onSyncPhotosNow = vm::syncNewPhotosNow,
+            onSaveGithubToken = vm::saveGithubToken,
+            onCheckUpdates = vm::checkForUpdates,
+            onInstallUpdate = vm::downloadAndInstallUpdate,
+            onLogout = vm::logout,
+        )
+
         ActiveDialog.CreateFolder -> NameInputDialog(
             title = "New Folder",
             label = "Folder name",
             confirmLabel = "Create",
             onDismiss = { activeDialog = null },
             onConfirm = vm::createFolder,
-        )
-
-        ActiveDialog.AutoUpload -> AutoUploadDialog(
-            settings = state.autoUpload,
-            allFolders = state.allFolders,
-            onDismiss = { activeDialog = null },
-            onRequestSave = ::requestAutoUploadSave,
-            onSyncNow = vm::syncNewPhotosNow,
         )
 
         is ActiveDialog.RenameFolder -> NameInputDialog(

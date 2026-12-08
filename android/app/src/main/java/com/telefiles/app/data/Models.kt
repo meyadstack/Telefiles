@@ -29,7 +29,20 @@ fun formatCount(count: Int, singular: String, plural: String = "${singular}s"): 
     return "$count ${if (count == 1) singular else plural}"
 }
 
-@Serializable
+fun classifyMediaKind(mimeType: String, fileName: String): String {
+    val lowerMime = mimeType.lowercase()
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    return when {
+        lowerMime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif") -> "image"
+        lowerMime.startsWith("video/") || ext in setOf("mp4", "webm", "mov", "mkv", "avi", "m4v", "3gp") -> "video"
+        lowerMime.startsWith("audio/") || ext in setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus") -> "audio"
+        ext in setOf("zip", "tar", "gz", "rar", "7z") || lowerMime.contains("zip") || lowerMime.contains("compressed") -> "archive"
+        ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "json") ||
+            lowerMime == "application/pdf" || lowerMime.startsWith("text/") -> "document"
+        else -> "other"
+    }
+}
+
 data class UserProfile(
     val id: String,
     val phone: String,
@@ -39,13 +52,10 @@ data class UserProfile(
     val telegramUserId: String,
     val isPremium: Boolean = false,
     val maxFileSizeBytes: Long = TelegramLimits.STANDARD_MAX_BYTES,
-    val storageMode: String = "telegram",
-    val storageChannelTitle: String? = null,
-    val storageChannelId: String? = null,
-    val createdAt: String = "",
+    val storageChannelTitle: String = "Telefiles Cloud",
+    val storageChannelId: Long = 0L,
 )
 
-@Serializable
 data class StorageStats(
     val totalFiles: Int = 0,
     val totalFolders: Int = 0,
@@ -55,6 +65,37 @@ data class StorageStats(
 )
 
 @Serializable
+data class StoredFolderRecord(
+    val id: String,
+    val name: String,
+    val parentId: String? = null,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class StoredFileRecord(
+    val id: String,
+    val folderId: String? = null,
+    val name: String,
+    val mimeType: String,
+    val size: Long,
+    val mediaKind: String,
+    val width: Int? = null,
+    val height: Int? = null,
+    val telegramMessageId: Long, // Canonical unshifted Telegram server message ID (shared with Web GramJS)
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class CloudIndexManifest(
+    val version: Int = 2,
+    val updatedAt: String = "",
+    val folders: List<StoredFolderRecord> = emptyList(),
+    val files: List<StoredFileRecord> = emptyList(),
+)
+
 data class FolderItem(
     val id: String,
     val name: String,
@@ -67,13 +108,11 @@ data class FolderItem(
     val totalBytes: Long = 0L,
 )
 
-@Serializable
 data class BreadcrumbItem(
     val id: String? = null,
     val name: String,
 )
 
-@Serializable
 data class FileItem(
     val id: String,
     val folderId: String? = null,
@@ -83,20 +122,15 @@ data class FileItem(
     val mediaKind: String,
     val width: Int? = null,
     val height: Int? = null,
-    val hasThumbnail: Boolean = false,
-    val storageMode: String = "telegram",
-    val telegramMessageId: Long? = null,
+    val telegramMessageId: Long,
     val createdAt: String = "",
     val updatedAt: String = "",
 )
 
-@Serializable
 data class GalleryFolderSummary(
     val id: String,
     val name: String,
     val parentId: String? = null,
-    val createdAt: String = "",
-    val updatedAt: String = "",
     val fileCount: Int = 0,
     val subfolderCount: Int = 0,
     val mediaCount: Int = 0,
@@ -104,114 +138,17 @@ data class GalleryFolderSummary(
     val previewFiles: List<FileItem> = emptyList(),
 )
 
-@Serializable
-data class AuthConfigResponse(
-    val telegramConfigured: Boolean = false,
-    val apiIdPreview: String? = null,
-    val sandboxAvailable: Boolean = true,
-    val maxFileSizeStandardBytes: Long = TelegramLimits.STANDARD_MAX_BYTES,
-    val maxFileSizePremiumBytes: Long = TelegramLimits.PREMIUM_MAX_BYTES,
+data class TelegramApiCreds(
+    val apiId: Int,
+    val apiHash: String,
 )
 
-@Serializable
-data class SendCodeResponse(
-    val loginToken: String,
-    val phoneNumber: String,
-    val isCodeViaApp: Boolean = false,
-    val mode: String = "telegram",
-    val sandboxHint: String? = null,
+data class UpdateReleaseInfo(
+    val versionTag: String,
+    val title: String,
+    val notes: String,
+    val apkDownloadUrl: String,
+    val apkName: String,
+    val apkSizeBytes: Long,
+    val isNewer: Boolean,
 )
-
-@Serializable
-data class VerifyAuthResponse(
-    val status: String,
-    val passwordHint: String? = null,
-    val user: UserProfile? = null,
-    val stats: StorageStats? = null,
-)
-
-@Serializable
-data class MeResponse(
-    val user: UserProfile,
-    val stats: StorageStats,
-)
-
-@Serializable
-data class FolderContentsResponse(
-    val folder: FolderItem? = null,
-    val breadcrumbs: List<BreadcrumbItem> = emptyList(),
-    val folders: List<FolderItem> = emptyList(),
-    val files: List<FileItem> = emptyList(),
-    val stats: StorageStats = StorageStats(),
-)
-
-@Serializable
-data class GalleryResponse(
-    val folder: FolderItem? = null,
-    val breadcrumbs: List<BreadcrumbItem> = emptyList(),
-    val subfolders: List<GalleryFolderSummary> = emptyList(),
-    val media: List<FileItem> = emptyList(),
-    val allFolders: List<FolderItem> = emptyList(),
-)
-
-@Serializable
-data class FolderTreeResponse(
-    val folders: List<FolderItem> = emptyList(),
-    val stats: StorageStats = StorageStats(),
-)
-
-@Serializable
-data class UploadFilesResponse(
-    val files: List<FileItem> = emptyList(),
-    val stats: StorageStats = StorageStats(),
-)
-
-@Serializable
-data class ApiErrorBody(
-    val error: String? = null,
-    val code: String? = null,
-    val needsCredentials: Boolean? = null,
-)
-
-@Serializable
-data class QrStartResponse(
-    val qrId: String,
-    val qrUrl: String,
-    val expiresAt: String = "",
-    val mode: String = "telegram",
-)
-
-@Serializable
-data class QrStatusResponse(
-    val status: String,
-    val qrUrl: String? = null,
-    val expiresAt: String? = null,
-    val loginToken: String? = null,
-    val passwordHint: String? = null,
-    val user: UserProfile? = null,
-    val stats: StorageStats? = null,
-)
-
-@Serializable
-data class ShareLinkItem(
-    val id: String,
-    val token: String,
-    val targetType: String,
-    val targetId: String,
-    val targetName: String,
-    val expiresAt: String? = null,
-    val downloadCount: Int = 0,
-    val createdAt: String = "",
-)
-
-@Serializable
-data class ShareResponse(
-    val share: ShareLinkItem,
-)
-
-@Serializable
-data class CreateFolderResponse(
-    val folder: FolderItem,
-    val stats: StorageStats? = null,
-)
-

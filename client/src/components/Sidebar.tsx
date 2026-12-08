@@ -9,7 +9,8 @@ import {
   HardDrive,
   Images,
   LogOut,
-  TestTube2,
+  RefreshCw,
+  Smartphone,
   X,
 } from 'lucide-react';
 import type { FolderItem, StorageStats, UserProfile } from '../../../shared/types';
@@ -31,6 +32,8 @@ interface SidebarProps {
   onSelectSection: (section: ActiveSection) => void;
   onSelectFolder: (folderId: string | null) => void;
   onCreateRootFolder: () => void;
+  onLinkMobile: () => void;
+  onSyncCloud: () => void;
   onLogout: () => void;
 }
 
@@ -45,6 +48,8 @@ export function Sidebar({
   onSelectSection,
   onSelectFolder,
   onCreateRootFolder,
+  onLinkMobile,
+  onSyncCloud,
   onLogout,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -254,15 +259,34 @@ export function Sidebar({
       </div>
 
       {/* Storage summary + Account footer */}
-      <div className="border-t border-slate-200 p-3 space-y-3 shrink-0 bg-slate-50">
+      <div className="border-t border-slate-200 p-3 space-y-2.5 shrink-0 bg-slate-50">
+        <button
+          type="button"
+          onClick={() => {
+            onLinkMobile();
+            onCloseMobile();
+          }}
+          className="btn-press w-full flex items-center justify-center gap-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-3 py-2 text-xs font-medium text-sky-800 cursor-pointer"
+        >
+          <Smartphone className="w-3.5 h-3.5 text-sky-600" />
+          Link Mobile via QR Code
+        </button>
+
         <div className="rounded-lg border border-slate-200/90 bg-white px-3 py-2.5">
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-800">
-            {user.storageMode === 'telegram' ? (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-800 min-w-0">
               <Cloud className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-            ) : (
-              <TestTube2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            )}
-            <span className="truncate">{user.storageChannelTitle || 'Telefiles Cloud'}</span>
+              <span className="truncate">{user.storageChannelTitle || 'Telefiles Cloud'}</span>
+            </div>
+            <button
+              type="button"
+              onClick={onSyncCloud}
+              title="Sync from Telegram"
+              aria-label="Sync from Telegram"
+              className="p-1 rounded text-slate-400 hover:text-sky-600 hover:bg-slate-100 cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
           </div>
           <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
             <span>{formatBytes(stats.totalBytes)} stored</span>
