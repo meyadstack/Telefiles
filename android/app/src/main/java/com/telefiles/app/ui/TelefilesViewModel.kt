@@ -410,12 +410,13 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
     )
 
     private fun hasPhotoReadPermission(): Boolean {
-        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
+        val ctx = getApplication<Application>()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
         } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
-        return ContextCompat.checkSelfPermission(getApplication(), perm) == PackageManager.PERMISSION_GRANTED
     }
 
     // --- Telegram Direct Auth ---
@@ -1074,8 +1075,14 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         runCatching {
-            getApplication<Application>().contentResolver.registerContentObserver(
+            val resolver = getApplication<Application>().contentResolver
+            resolver.registerContentObserver(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                true,
+                observer,
+            )
+            resolver.registerContentObserver(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 true,
                 observer,
             )
@@ -1115,7 +1122,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             if (enabled) {
                 AutoUploadScheduler.scheduleMediaObserver(getApplication())
                 registerForegroundObserver()
-                emitMessage("Auto-upload enabled → $resolvedName")
+                emitMessage("Auto-upload enabled (photos & videos) → $resolvedName")
             } else {
                 AutoUploadScheduler.cancel(getApplication())
                 unregisterForegroundObserver()
@@ -1130,7 +1137,7 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         AutoUploadScheduler.triggerImmediateSync(getApplication())
-        emitMessage("Checking for new pictures to back up...")
+        emitMessage("Checking for new photos and videos to back up...")
         viewModelScope.launch {
             delay(3000)
             _state.update { it.copy(autoUpload = autoUploadPrefs.getSettings()) }

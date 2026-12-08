@@ -3,6 +3,7 @@ package com.telefiles.app.data
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.work.Constraints
@@ -106,6 +107,7 @@ object AutoUploadScheduler {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+            .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
             .setTriggerContentUpdateDelay(2, TimeUnit.SECONDS)
             .setTriggerContentMaxDelay(10, TimeUnit.SECONDS)
             .build()
@@ -257,55 +259,83 @@ class AutoUploadWorker(
             }
         }
 
-        // 2. Also handle general new-photo Auto-Upload if enabled
+        // 2. Also handle general new-photo & new-video Auto-Upload into the EXACT SAME destination folder
         if (settings.enabled) {
             val targetFolderId = ensureTargetFolder(tdlib, prefs, settings)
             val sinceSec = settings.sinceEpochSec
 
-            val projection = arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.DATE_ADDED,
-                MediaStore.Images.Media.SIZE,
-                MediaStore.Images.Media.BUCKET_ID,
-            )
-            val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ?"
-            val selectionArgs = arrayOf(sinceSec.toString())
-            val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} ASC"
+            val cloudNameSizeKeys = tdlib.manifest.value.files.map {
+                "${it.name.trim().lowercase()}|${it.size}"
+            }.toHashSet()
 
-            val pendingIds = mutableListOf<Long>()
-            runCatching {
-                applicationContext.contentResolver.query(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    sortOrder,
-                )?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-                    val bucketCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(idCol)
-                        val size = cursor.getLong(sizeCol)
-                        val bId = if (bucketCol >= 0) cursor.getString(bucketCol) else null
-                        // Skip buckets already handled via exact-folder-name approved backup above
-                        if (bId != null && bId in approvedBuckets) continue
-                        if (size > 0L && size <= user.maxFileSizeBytes && !prefs.isAlreadyUploaded(id)) {
-                            pendingIds.add(id)
+            val pendingMedia = mutableListOf<Triple<Long, Uri, Long>>() // (mediaId, contentUri, dateAdded)
+            val seenIds = HashSet<Long>()
+
+            fun collectNewMedia(collectionUri: Uri) {
+                val projection = buildList {
+                    add(MediaStore.MediaColumns._ID)
+                    add(MediaStore.MediaColumns.DISPLAY_NAME)
+                    add(MediaStore.MediaColumns.DATE_ADDED)
+                    add(MediaStore.MediaColumns.SIZE)
+                    add(MediaStore.MediaColumns.BUCKET_ID)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        add(MediaStore.MediaColumns.IS_PENDING)
+                    }
+                }.toTypedArray()
+                val selection = "${MediaStore.MediaColumns.DATE_ADDED} >= ?"
+                val selectionArgs = arrayOf(sinceSec.toString())
+                val sortOrder = "${MediaStore.MediaColumns.DATE_ADDED} ASC"
+
+                runCatching {
+                    applicationContext.contentResolver.query(
+                        collectionUri,
+                        projection,
+                        selection,
+                        selectionArgs,
+                        sortOrder,
+                    )?.use { cursor ->
+                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                        val nameCol = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val addedCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                        val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                        val bucketCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+                        val pendingCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                        } else {
+                            -1
+                        }
+                        while (cursor.moveToNext()) {
+                            if (pendingCol >= 0 && !cursor.isNull(pendingCol) && cursor.getInt(pendingCol) != 0) continue
+                            val id = cursor.getLong(idCol)
+                            if (!seenIds.add(id)) continue
+                            val size = cursor.getLong(sizeCol)
+                            val bId = if (bucketCol >= 0) cursor.getString(bucketCol) else null
+                            // Skip buckets already handled via exact-folder-name approved backup above
+                            if (bId != null && bId in approvedBuckets) continue
+                            val name = if (nameCol >= 0) cursor.getString(nameCol)?.trim()?.lowercase() else null
+                            val alreadyInCloud = name != null && "$name|$size" in cloudNameSizeKeys
+                            if (size > 0L && size <= user.maxFileSizeBytes && !prefs.isAlreadyUploaded(id) && !alreadyInCloud) {
+                                val added = cursor.getLong(addedCol)
+                                pendingMedia.add(Triple(id, ContentUris.withAppendedId(collectionUri, id), added))
+                            }
                         }
                     }
                 }
             }
 
-            val batch = pendingIds.take(100)
-            if (pendingIds.size > batch.size) hasMorePending = true
+            collectNewMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            collectNewMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            pendingMedia.sortBy { it.third }
+
+            val batch = pendingMedia.take(100)
+            if (pendingMedia.size > batch.size) hasMorePending = true
             if (batch.isNotEmpty() && uploadedCount == 0) {
-                promoteToForeground("Auto-uploading photos", "Starting background backup...", 0.04f)
+                promoteToForeground("Auto-uploading media", "Starting background backup...", 0.04f)
             }
-            for ((idx, mediaId) in batch.withIndex()) {
-                val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId)
+            for ((idx, triple) in batch.withIndex()) {
+                val (mediaId, contentUri, _) = triple
                 val meta = tdlib.queryUriMeta(contentUri)
-                val title = "Auto-uploading photo (${idx + 1}/${batch.size})"
+                val title = "Auto-uploading media (${idx + 1}/${batch.size})"
                 TransferNotificationHelper.showProgress(
                     context = applicationContext,
                     notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
@@ -352,8 +382,8 @@ class AutoUploadWorker(
             TransferNotificationHelper.showComplete(
                 context = applicationContext,
                 notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_DONE_ID,
-                title = "Photo backup complete",
-                message = "Backed up $uploadedCount picture${if (uploadedCount == 1) "" else "s"} to Telegram Cloud.",
+                title = "Media backup complete",
+                message = "Backed up $uploadedCount item${if (uploadedCount == 1) "" else "s"} to Telegram Cloud.",
                 isUpload = true,
             )
         }

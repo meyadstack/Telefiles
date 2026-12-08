@@ -4,7 +4,9 @@
 
 All files are stored uncompressed inside your private `Telefiles Cloud` Telegram channel, with nested folders and metadata synced via a pinned `telefiles-index.json` manifest.
 
-## Features (v2.4.2)
+## Features (v2.4.3)
+
+- **Automatic Photos & Videos Backup (Same Folders)**: Both **Device Folder Backup** and **Auto-Upload** now automatically detect, observe, and back up **both photos and videos** into the exact same folder (`Camera`, `Marriage Picture`, etc.) — never creating separate video folders.
 
 - **Uninterrupted Background Backups & Transfers (Foreground Service)**: Folder backups, uploads, downloads, and auto-uploads run in a dedicated Android `dataSync` Foreground Service with partial wake lock, Wi-Fi lock, live progress & Cancel button in the notification bar, and periodic cloud index checkpoints every 10 files — so transfers keep running at full speed when you switch apps or lock your phone.
 
@@ -28,7 +30,7 @@ All files are stored uncompressed inside your private `Telefiles Cloud` Telegram
 
 ## Download & Install
 
-Grab the latest **`Telefiles-v2.4.2.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
+Grab the latest **`Telefiles-v2.4.3.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
 
 ## Build from Source
 

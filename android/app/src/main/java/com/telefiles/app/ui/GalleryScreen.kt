@@ -241,7 +241,7 @@ fun GalleryScreen(
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "${formatCount(unbackedUpTotal, "picture")} not backed up",
+                                            text = "${formatCount(unbackedUpTotal, "photo & video", "photos & videos")} not backed up",
                                             style = TextStyle(
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.SemiBold,

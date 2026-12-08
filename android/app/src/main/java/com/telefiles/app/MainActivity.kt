@@ -278,14 +278,27 @@ fun TelefilesApp(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { _ -> }
 
-    val photoPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
+    val requiredMediaPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    fun hasAllMediaPermissions(): Boolean = requiredMediaPermissions.all { perm ->
+        ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val anyGranted = results.values.any { it }
         val pending = pendingAutoUploadConfig
         pendingAutoUploadConfig = null
         val wantScan = pendingDeviceScan
         pendingDeviceScan = false
-        if (granted) {
+        if (anyGranted) {
             ensureNotificationPermission()
             if (pending != null) {
                 vm.configureAutoUpload(pending.first, pending.second, pending.third)
@@ -299,17 +312,12 @@ fun TelefilesApp(
     }
 
     fun requestDeviceFolderScan() {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+        if (hasAllMediaPermissions()) {
             vm.scanDeviceFolders()
         } else {
             suppressNextBackgroundLock = true
             pendingDeviceScan = true
-            photoPermissionLauncher.launch(permission)
+            mediaPermissionLauncher.launch(requiredMediaPermissions)
         }
     }
 
@@ -318,18 +326,13 @@ fun TelefilesApp(
             vm.configureAutoUpload(false, folderId, folderName)
             return
         }
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
+        if (hasAllMediaPermissions()) {
             ensureNotificationPermission()
             vm.configureAutoUpload(true, folderId, folderName)
         } else {
             suppressNextBackgroundLock = true
             pendingAutoUploadConfig = Triple(true, folderId, folderName)
-            photoPermissionLauncher.launch(permission)
+            mediaPermissionLauncher.launch(requiredMediaPermissions)
         }
     }
 
@@ -358,6 +361,16 @@ fun TelefilesApp(
         if (state.user != null && !askedNotifications) {
             askedNotifications = true
             ensureNotificationPermission()
+            // If user already had photo backup enabled on Android 13+, request video read permission seamlessly
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                (state.autoUpload.enabled || state.autoUpload.approvedBuckets.isNotEmpty()) &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED
+            ) {
+                suppressNextBackgroundLock = true
+                pendingDeviceScan = true
+                mediaPermissionLauncher.launch(requiredMediaPermissions)
+            }
         }
     }
 

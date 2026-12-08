@@ -404,7 +404,7 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Approve phone folders to back up using exact folder names",
+                            text = "Approve phone folders to back up photos & videos with exact folder names",
                             fontSize = 13.sp,
                             color = c.textMuted,
                             lineHeight = 18.sp,
@@ -437,7 +437,7 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) {
-                        Text("Check unbacked-up pictures", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.primaryButtonText)
+                        Text("Check unbacked-up photos & videos", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.primaryButtonText)
                     }
                 } else if (state.scanningDeviceFolders) {
                     Row(
@@ -447,10 +447,10 @@ fun SettingsScreen(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = c.textPrimary)
                         Spacer(Modifier.width(10.dp))
-                        Text("Checking device picture folders", fontSize = 13.sp, color = c.textMuted)
+                        Text("Checking device media folders", fontSize = 13.sp, color = c.textMuted)
                     }
                 } else if (state.deviceFolders.isEmpty()) {
-                    Text("No picture folders found on this device", fontSize = 13.sp, color = c.textMuted)
+                    Text("No photo or video folders found on this device", fontSize = 13.sp, color = c.textMuted)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         // Status line
@@ -473,9 +473,9 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = if (totalUnbackedUp > 0) {
-                                        "${formatCount(totalUnbackedUp, "picture")} not backed up · ${formatCount(state.deviceFolders.count { it.unbackedUpPhotos > 0 }, "folder")}"
+                                        "${formatCount(totalUnbackedUp, "item")} not backed up · ${formatCount(state.deviceFolders.count { it.unbackedUpPhotos > 0 }, "folder")}"
                                     } else {
-                                        "All device pictures are backed up"
+                                        "All device photos & videos are backed up"
                                     },
                                     style = TextStyle(
                                         fontSize = 13.sp,
@@ -555,7 +555,7 @@ fun SettingsScreen(
                                 Icon(Icons.Rounded.Backup, contentDescription = null, tint = c.primaryButtonText, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Back up approved (${formatCount(approvedPendingTotal, "picture")})",
+                                    text = "Back up approved (${formatCount(approvedPendingTotal, "item")})",
                                     style = TextStyle(
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
@@ -660,9 +660,9 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-upload new photos", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                        Text("Auto-upload new photos & videos", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
                         Spacer(Modifier.height(2.dp))
-                        Text("Back up future camera shots to one folder", fontSize = 13.sp, color = c.textMuted)
+                        Text("Back up future photos and videos to the same folder", fontSize = 13.sp, color = c.textMuted)
                     }
                     Spacer(Modifier.width(12.dp))
                     Switch(
@@ -744,7 +744,7 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.Sync, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Sync new photos (${state.autoUpload.uploadedCount} saved)",
+                                text = "Sync new photos & videos (${state.autoUpload.uploadedCount} saved)",
                                 style = TextStyle(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,

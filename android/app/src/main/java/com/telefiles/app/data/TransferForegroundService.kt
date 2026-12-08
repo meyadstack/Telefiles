@@ -341,25 +341,28 @@ class TransferForegroundService : Service() {
         }
 
         var uploaded = 0
+        var uploadedPhotos = 0
+        var uploadedVideos = 0
         var lastFlushed = 0
         try {
             for ((idx, pair) in queue.withIndex()) {
                 refreshWakeLock()
-                val (exactFolderName, photo) = pair
+                val (exactFolderName, item) = pair
                 val title = "Backing up $exactFolderName (${idx + 1}/${queue.size})"
-                postProgress(title, photo.displayName, 0.04f, isUpload = true, force = true)
+                postProgress(title, item.displayName, 0.04f, isUpload = true, force = true)
                 try {
                     val destFolderId = tdlib.ensureFolderPath(null, listOf(exactFolderName))
                     tdlib.uploadUri(
-                        uri = photo.uri,
+                        uri = item.uri,
                         folderId = destFolderId,
                         saveIndexImmediately = false,
                         onProgress = { pct ->
-                            postProgress(title, photo.displayName, pct, isUpload = true)
+                            postProgress(title, item.displayName, pct, isUpload = true)
                         },
                     )
-                    autoUploadPrefs.markUploaded(photo.mediaId)
+                    autoUploadPrefs.markUploaded(item.mediaId)
                     uploaded++
+                    if (item.mimeType.startsWith("video/", ignoreCase = true)) uploadedVideos++ else uploadedPhotos++
                     if (uploaded - lastFlushed >= INDEX_FLUSH_INTERVAL) {
                         runCatching { tdlib.flushCloudIndex() }
                         lastFlushed = uploaded
@@ -368,7 +371,7 @@ class TransferForegroundService : Service() {
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    TransferCoordinator.emitMessage(e.message ?: "Failed to back up ${photo.displayName}")
+                    TransferCoordinator.emitMessage(e.message ?: "Failed to back up ${item.displayName}")
                 }
             }
         } finally {
@@ -382,7 +385,13 @@ class TransferForegroundService : Service() {
 
         if (uploaded > 0) {
             val folderSummary = if (targetFolders.size == 1) "\"${targetFolders.first().folderName}\"" else "${targetFolders.size} folders"
-            val doneMsg = "Backed up $uploaded picture${if (uploaded == 1) "" else "s"} to $folderSummary"
+            val itemSummary = when {
+                uploadedPhotos > 0 && uploadedVideos > 0 ->
+                    "${formatCount(uploadedPhotos, "photo")} & ${formatCount(uploadedVideos, "video")}"
+                uploadedVideos > 0 -> formatCount(uploadedVideos, "video")
+                else -> formatCount(uploadedPhotos, "photo")
+            }
+            val doneMsg = "Backed up $itemSummary to $folderSummary"
             TransferCoordinator.emitMessage(doneMsg)
             TransferNotificationHelper.showComplete(
                 context = this,
