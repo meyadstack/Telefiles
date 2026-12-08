@@ -37,9 +37,19 @@ class ApiException(
 class TelefilesApi(private val context: Context) {
     val cookieJar = PersistentCookieJar(context)
 
+    // Fast client for control/JSON requests so unreachable servers fail quickly instead of hanging
+    private val apiClient: OkHttpClient = OkHttpClient.Builder()
+        .cookieJar(cookieJar)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    // Long-timeout client for streaming large file uploads/downloads and Coil thumbnails
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
-        .connectTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.MINUTES)
         .writeTimeout(30, TimeUnit.MINUTES)
         .build()
@@ -60,30 +70,41 @@ class TelefilesApi(private val context: Context) {
     fun streamUrl(fileId: String): String = "$baseUrl/api/files/$fileId/stream"
     fun downloadUrl(fileId: String): String = "$baseUrl/api/files/$fileId/download"
 
-    private suspend inline fun <reified T> executeJson(request: Request): T = withContext(Dispatchers.IO) {
-        val response = try {
-            httpClient.newCall(request).execute()
-        } catch (e: IOException) {
-            throw ApiException("Cannot reach server at $baseUrl (${e.localizedMessage ?: "network error"})")
-        }
-
-        response.use { res ->
-            val bodyStr = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                val parsed = runCatching { json.decodeFromString<ApiErrorBody>(bodyStr) }.getOrNull()
-                throw ApiException(
-                    message = parsed?.error ?: "Request failed (${res.code})",
-                    statusCode = res.code,
-                    needsCredentials = parsed?.needsCredentials == true,
-                )
-            }
-            json.decodeFromString(bodyStr)
+    private fun buildRequest(path: String): Request.Builder {
+        val fullUrl = "$baseUrl$path"
+        return try {
+            Request.Builder().url(fullUrl)
+        } catch (e: IllegalArgumentException) {
+            throw ApiException("Invalid server URL: $baseUrl")
         }
     }
 
+    private suspend inline fun <reified T> executeJson(request: Request, useTransferClient: Boolean = false): T =
+        withContext(Dispatchers.IO) {
+            val client = if (useTransferClient) httpClient else apiClient
+            val response = try {
+                client.newCall(request).execute()
+            } catch (e: IOException) {
+                throw ApiException("Cannot reach server at $baseUrl (${e.localizedMessage ?: "network error"})")
+            }
+
+            response.use { res ->
+                val bodyStr = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    val parsed = runCatching { json.decodeFromString<ApiErrorBody>(bodyStr) }.getOrNull()
+                    throw ApiException(
+                        message = parsed?.error ?: "Request failed (${res.code})",
+                        statusCode = res.code,
+                        needsCredentials = parsed?.needsCredentials == true,
+                    )
+                }
+                json.decodeFromString(bodyStr)
+            }
+        }
+
     private suspend fun executeEmpty(request: Request) = withContext(Dispatchers.IO) {
         val response = try {
-            httpClient.newCall(request).execute()
+            apiClient.newCall(request).execute()
         } catch (e: IOException) {
             throw ApiException("Cannot reach server at $baseUrl (${e.localizedMessage ?: "network error"})")
         }
@@ -98,7 +119,7 @@ class TelefilesApi(private val context: Context) {
     }
 
     suspend fun getAuthConfig(): AuthConfigResponse {
-        val req = Request.Builder().url("$baseUrl/api/auth/config").get().build()
+        val req = buildRequest("/api/auth/config").get().build()
         return executeJson(req)
     }
 
@@ -107,8 +128,7 @@ class TelefilesApi(private val context: Context) {
             put("apiId", apiId)
             put("apiHash", apiHash.trim())
         }.toString()
-        val req = Request.Builder()
-            .url("$baseUrl/api/auth/setup-credentials")
+        val req = buildRequest("/api/auth/setup-credentials")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
         executeEmpty(req)
@@ -119,8 +139,7 @@ class TelefilesApi(private val context: Context) {
             put("phoneNumber", phoneNumber.trim())
             put("mode", mode)
         }.toString()
-        val req = Request.Builder()
-            .url("$baseUrl/api/auth/send-code")
+        val req = buildRequest("/api/auth/send-code")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
         return executeJson(req)
@@ -131,8 +150,7 @@ class TelefilesApi(private val context: Context) {
             put("loginToken", loginToken)
             put("code", code.trim())
         }.toString()
-        val req = Request.Builder()
-            .url("$baseUrl/api/auth/verify-code")
+        val req = buildRequest("/api/auth/verify-code")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
         return executeJson(req)
@@ -143,15 +161,14 @@ class TelefilesApi(private val context: Context) {
             put("loginToken", loginToken)
             put("password", password)
         }.toString()
-        val req = Request.Builder()
-            .url("$baseUrl/api/auth/verify-password")
+        val req = buildRequest("/api/auth/verify-password")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
         return executeJson(req)
     }
 
     suspend fun me(): MeResponse {
-        val req = Request.Builder().url("$baseUrl/api/auth/me").get().build()
+        val req = buildRequest("/api/auth/me").get().build()
         return executeJson(req)
     }
 
@@ -365,7 +382,7 @@ class TelefilesApi(private val context: Context) {
             requestBuilder.header("X-File-Size", meta.size.toString())
         }
 
-        val result = executeJson<UploadFilesResponse>(requestBuilder.build())
+        val result = executeJson<UploadFilesResponse>(requestBuilder.build(), useTransferClient = true)
         onProgress(1f)
         result
     }

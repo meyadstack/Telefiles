@@ -192,10 +192,18 @@ fun TelefilesApp(vm: TelefilesViewModel = viewModel()) {
                 .background(Color.White),
             contentAlignment = Alignment.Center,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = TelefilesBlue)
-                Spacer(Modifier.width(12.dp))
-                Text("Loading Telefiles...", fontSize = 14.sp, color = Slate500)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = TelefilesBlue)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Connecting to Telefiles...", fontSize = 14.sp, color = Slate500)
+                }
+                androidx.compose.material3.TextButton(
+                    onClick = vm::skipAuthLoading,
+                    modifier = Modifier.padding(top = 12.dp),
+                ) {
+                    Text("Configure Server / Sign In", fontSize = 13.sp)
+                }
             }
         }
         return

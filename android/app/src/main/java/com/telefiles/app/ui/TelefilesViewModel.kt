@@ -24,6 +24,7 @@ import com.telefiles.app.data.TelefilesApi
 import com.telefiles.app.data.UserProfile
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -45,8 +46,10 @@ data class TransferProgress(
 )
 
 data class TelefilesUiState(
-    val checkingAuth: Boolean = true,
+    val checkingAuth: Boolean = false,
     val serverUrl: String = "",
+    val serverReachable: Boolean? = null,
+    val checkingServer: Boolean = false,
     val authConfig: AuthConfigResponse = AuthConfigResponse(),
     val authMode: String = "telegram",
     val loginMethod: LoginMethod = LoginMethod.PHONE,
@@ -153,43 +156,107 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun bootstrap() {
         viewModelScope.launch {
-            _state.update { it.copy(checkingAuth = true, authError = null) }
-            runCatching { api.getAuthConfig() }.onSuccess { cfg ->
-                _state.update { it.copy(authConfig = cfg) }
+            val hasCookie = api.cookieJar.hasSession()
+            // Never block launch on a loading screen when the user isn't logged in yet
+            _state.update {
+                it.copy(
+                    checkingAuth = hasCookie,
+                    checkingServer = true,
+                    authError = null,
+                )
             }
-            try {
-                val me = api.me()
+
+            if (hasCookie) {
+                val me = withTimeoutOrNull(6000L) {
+                    runCatching { api.me() }.getOrNull()
+                }
+                if (me != null) {
+                    _state.update {
+                        it.copy(
+                            checkingAuth = false,
+                            checkingServer = false,
+                            serverReachable = true,
+                            user = me.user,
+                            stats = me.stats,
+                            autoUpload = autoUploadPrefs.getSettings(),
+                        )
+                    }
+                    if (autoUploadPrefs.getSettings().enabled) {
+                        AutoUploadScheduler.scheduleMediaObserver(getApplication())
+                        registerForegroundObserver()
+                    }
+                    refreshAll()
+                    return@launch
+                }
+                _state.update { it.copy(checkingAuth = false, user = null) }
+            }
+
+            // Probe server config in the background while Sign-in screen is already interactive
+            val cfgResult = withTimeoutOrNull(6000L) {
+                runCatching { api.getAuthConfig() }
+            }
+            if (cfgResult != null && cfgResult.isSuccess) {
                 _state.update {
                     it.copy(
-                        checkingAuth = false,
-                        user = me.user,
-                        stats = me.stats,
-                        autoUpload = autoUploadPrefs.getSettings(),
+                        checkingServer = false,
+                        serverReachable = true,
+                        authConfig = cfgResult.getOrThrow(),
                     )
                 }
-                if (autoUploadPrefs.getSettings().enabled) {
-                    AutoUploadScheduler.scheduleMediaObserver(getApplication())
-                    registerForegroundObserver()
+            } else {
+                _state.update {
+                    it.copy(
+                        checkingServer = false,
+                        serverReachable = false,
+                    )
                 }
-                refreshAll()
-            } catch (_: Exception) {
-                _state.update { it.copy(checkingAuth = false, user = null) }
             }
         }
     }
 
+    fun skipAuthLoading() {
+        _state.update { it.copy(checkingAuth = false, serverReachable = false) }
+    }
+
     fun updateServerUrl(url: String) {
         api.setServerUrl(url)
-        _state.update { it.copy(serverUrl = api.baseUrl, authError = null) }
+        _state.update {
+            it.copy(
+                serverUrl = api.baseUrl,
+                checkingServer = true,
+                serverReachable = null,
+                authError = null,
+            )
+        }
         viewModelScope.launch {
-            runCatching { api.getAuthConfig() }
-                .onSuccess { cfg ->
-                    _state.update { it.copy(authConfig = cfg) }
-                    emitMessage("Connected to ${api.baseUrl}")
+            val res = withTimeoutOrNull(6000L) {
+                runCatching { api.getAuthConfig() }
+            }
+            if (res != null && res.isSuccess) {
+                val cfg = res.getOrThrow()
+                _state.update {
+                    it.copy(
+                        checkingServer = false,
+                        serverReachable = true,
+                        authConfig = cfg,
+                        authError = null,
+                    )
                 }
-                .onFailure { err ->
-                    _state.update { it.copy(authError = err.message ?: "Cannot connect to server") }
+                emitMessage("Connected to ${api.baseUrl}")
+                if (_state.value.loginMethod == LoginMethod.QR) {
+                    startQrLogin()
                 }
+            } else {
+                val errMsg = res?.exceptionOrNull()?.message
+                    ?: "Timed out connecting to ${api.baseUrl}. Ensure your server is running and both devices are on the same Wi-Fi."
+                _state.update {
+                    it.copy(
+                        checkingServer = false,
+                        serverReachable = false,
+                        authError = errMsg,
+                    )
+                }
+            }
         }
     }
 

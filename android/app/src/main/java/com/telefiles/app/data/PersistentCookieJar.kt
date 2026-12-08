@@ -17,13 +17,29 @@ class PersistentCookieJar(context: Context) : CookieJar {
 
     fun getServerUrl(): String {
         val raw = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
-        return raw.trim().trimEnd('/').ifBlank { DEFAULT_SERVER_URL }
+        return normalizeUrl(raw)
     }
 
     fun setServerUrl(url: String) {
-        val clean = url.trim().trimEnd('/')
-        if (clean.isNotEmpty()) {
-            prefs.edit().putString(KEY_SERVER_URL, clean).apply()
+        val normalized = normalizeUrl(url)
+        if (normalized.isNotEmpty()) {
+            prefs.edit().putString(KEY_SERVER_URL, normalized).apply()
+        }
+    }
+
+    fun hasSession(): Boolean {
+        synchronized(lock) {
+            return !prefs.getString(KEY_SESSION_COOKIE, null).isNullOrBlank()
+        }
+    }
+
+    private fun normalizeUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isBlank()) return DEFAULT_SERVER_URL
+        return if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            trimmed
+        } else {
+            "http://$trimmed"
         }
     }
 

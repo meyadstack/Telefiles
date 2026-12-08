@@ -92,7 +92,9 @@ fun AuthScreen(
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var showServerBox by remember { mutableStateOf(false) }
+    var showServerBox by remember(state.serverReachable) {
+        mutableStateOf(state.serverReachable == false)
+    }
     var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
     var showCredsBox by remember(state.authConfig.telegramConfigured) {
         mutableStateOf(!state.authConfig.telegramConfigured)
@@ -138,9 +140,18 @@ fun AuthScreen(
                         color = Slate900,
                     )
                     Text(
-                        text = "Telegram-backed cloud storage",
+                        text = when {
+                            state.checkingServer -> "Checking server..."
+                            state.serverReachable == true -> "Connected · ${state.serverUrl}"
+                            state.serverReachable == false -> "Server unreachable — tap Server"
+                            else -> "Telegram-backed cloud storage"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = Slate500,
+                        color = when (state.serverReachable) {
+                            true -> SuccessGreen
+                            false -> DangerRed
+                            null -> Slate500
+                        },
                     )
                 }
             }
@@ -178,14 +189,22 @@ fun AuthScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Button(
-                        onClick = {
-                            onUpdateServerUrl(serverInput)
-                            showServerBox = false
-                        },
+                        onClick = { onUpdateServerUrl(serverInput) },
+                        enabled = !state.checkingServer && serverInput.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
                     ) {
-                        Text("Save & Connect")
+                        if (state.checkingServer) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Connecting...")
+                        } else {
+                            Text("Save & Connect")
+                        }
                     }
                 }
             }
