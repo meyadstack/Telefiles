@@ -3,6 +3,7 @@ package com.telefiles.app.ui
 import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -36,7 +37,9 @@ import com.telefiles.app.data.TdAuthState
 import com.telefiles.app.data.TdLibManager
 import com.telefiles.app.data.TelegramApiCreds
 import com.telefiles.app.data.TelegramLimits
+import com.telefiles.app.data.TransferCoordinator
 import com.telefiles.app.data.TransferNotificationHelper
+import com.telefiles.app.data.TransferTask
 import com.telefiles.app.data.UpdateReleaseInfo
 import com.telefiles.app.data.UserProfile
 import com.telefiles.app.data.resolveEffectiveTimestampMs
@@ -165,6 +168,32 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             tdlib.authState.collect { auth ->
                 _state.update { it.copy(authState = auth, authLoading = false) }
+            }
+        }
+
+        viewModelScope.launch {
+            TransferCoordinator.activeTransfer.collect { snap ->
+                _state.update {
+                    it.copy(
+                        transfer = snap?.let { s ->
+                            TransferProgress(s.label, s.fileName, s.progress, s.isUpload)
+                        },
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            TransferCoordinator.messages.collect { msg ->
+                _messages.tryEmit(msg)
+            }
+        }
+
+        viewModelScope.launch {
+            TransferCoordinator.backupProgressTick.collect {
+                if (hasPhotoReadPermission()) {
+                    scanDeviceFolders(silent = true)
+                }
             }
         }
 
@@ -617,57 +646,12 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             .distinctBy { it.id }
             .filter { it.id in selectedIds }
         if (targets.isEmpty()) return
-        val appCtx = getApplication<Application>()
         clearSelection()
+        TransferCoordinator.enqueue(getApplication(), TransferTask.DownloadFiles(targets))
+    }
 
-        viewModelScope.launch {
-            var savedCount = 0
-            for ((idx, file) in targets.withIndex()) {
-                val title = "Downloading ${idx + 1} of ${targets.size}"
-                _state.update {
-                    it.copy(transfer = TransferProgress(title, file.name, 0.04f, isUpload = false))
-                }
-                TransferNotificationHelper.showProgress(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
-                    title = title,
-                    subtitle = file.name,
-                    progress = 0.04f,
-                    isUpload = false,
-                    force = true,
-                )
-                try {
-                    tdlib.saveToDeviceDownloads(file) { pct ->
-                        _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
-                        TransferNotificationHelper.showProgress(
-                            context = appCtx,
-                            notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
-                            title = title,
-                            subtitle = file.name,
-                            progress = pct,
-                            isUpload = false,
-                        )
-                    }
-                    savedCount++
-                } catch (e: Exception) {
-                    emitMessage(e.message ?: "Download failed for ${file.name}")
-                }
-            }
-            if (savedCount > 0) {
-                val msg = "Saved ${if (savedCount == 1) "1 file" else "$savedCount files"} to Downloads/Telefiles"
-                emitMessage(msg)
-                TransferNotificationHelper.showComplete(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
-                    title = "Download complete",
-                    message = msg,
-                    isUpload = false,
-                )
-            } else {
-                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_DOWNLOAD_ID)
-            }
-            _state.update { it.copy(transfer = null) }
-        }
+    fun cancelActiveTransfer() {
+        TransferCoordinator.cancelAll(getApplication())
     }
 
     fun shareSelectedFiles() {
@@ -939,67 +923,19 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // --- Uploads with Live Notification Bar Progress ---
+    // --- Uploads (Foreground Service so transfers continue smoothly outside the app) ---
     fun uploadFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val targetFolderId = _state.value.currentFolderId
         val appCtx = getApplication<Application>()
-
-        viewModelScope.launch {
-            var uploaded = 0
-            for ((idx, uri) in uris.withIndex()) {
-                val meta = tdlib.queryUriMeta(uri)
-                val title = "Uploading ${idx + 1} of ${uris.size}"
-                _state.update {
-                    it.copy(transfer = TransferProgress(title, meta.name, 0.04f, isUpload = true))
-                }
-                TransferNotificationHelper.showProgress(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                    title = title,
-                    subtitle = meta.name,
-                    progress = 0.04f,
-                    isUpload = true,
-                    force = true,
-                )
-                try {
-                    tdlib.uploadUri(
-                        uri = uri,
-                        folderId = targetFolderId,
-                        saveIndexImmediately = false,
-                        onProgress = { pct ->
-                            _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
-                            TransferNotificationHelper.showProgress(
-                                context = appCtx,
-                                notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                                title = title,
-                                subtitle = meta.name,
-                                progress = pct,
-                                isUpload = true,
-                            )
-                        },
-                    )
-                    uploaded++
-                } catch (e: Exception) {
-                    emitMessage(e.message ?: "Upload failed for ${meta.name}")
-                }
+        uris.forEach { uri ->
+            runCatching {
+                appCtx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            if (uploaded > 0) {
-                runCatching { tdlib.flushCloudIndex() }
-                val doneMsg = if (uploaded == 1) "Uploaded 1 file to Telegram Cloud" else "Uploaded $uploaded files to Telegram Cloud"
-                emitMessage(doneMsg)
-                TransferNotificationHelper.showComplete(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                    title = "Upload complete",
-                    message = doneMsg,
-                    isUpload = true,
-                )
-            } else {
-                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_UPLOAD_ID)
-            }
-            _state.update { it.copy(transfer = null) }
         }
+        TransferCoordinator.enqueue(
+            context = appCtx,
+            task = TransferTask.UploadFiles(uris = uris, targetFolderId = _state.value.currentFolderId),
+        )
     }
 
     fun uploadFolderTree(treeUri: Uri) {
@@ -1009,139 +945,21 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             emitMessage("Could not access selected folder")
             return
         }
-        val baseFolderId = _state.value.currentFolderId
-        viewModelScope.launch {
-            val collected = mutableListOf<Pair<List<String>, DocumentFile>>()
-            fun walk(dir: DocumentFile, relPath: List<String>) {
-                for (child in dir.listFiles()) {
-                    val name = child.name ?: continue
-                    if (name.startsWith(".")) continue
-                    if (child.isDirectory) walk(child, relPath + name)
-                    else if (child.isFile) collected.add(relPath to child)
-                }
-            }
-
-            val topName = rootDoc.name?.takeIf { it.isNotBlank() } ?: "Uploaded Folder"
-            walk(rootDoc, listOf(topName))
-
-            if (collected.isEmpty()) {
-                runCatching { tdlib.createFolder(topName, baseFolderId) }
-                emitMessage("Created empty folder \"$topName\"")
-                return@launch
-            }
-
-            var uploaded = 0
-            for ((idx, pair) in collected.withIndex()) {
-                val (relFolders, docFile) = pair
-                val fileName = docFile.name ?: "file_${idx + 1}"
-                val title = "Uploading folder (${idx + 1}/${collected.size})"
-                val subtitle = "${relFolders.joinToString("/")}/$fileName"
-                _state.update {
-                    it.copy(transfer = TransferProgress(title, subtitle, 0.04f, isUpload = true))
-                }
-                TransferNotificationHelper.showProgress(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                    title = title,
-                    subtitle = subtitle,
-                    progress = 0.04f,
-                    isUpload = true,
-                    force = true,
-                )
-                try {
-                    val destFolderId = tdlib.ensureFolderPath(baseFolderId, relFolders)
-                    tdlib.uploadUri(
-                        uri = docFile.uri,
-                        folderId = destFolderId,
-                        saveIndexImmediately = false,
-                        onProgress = { pct ->
-                            _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
-                            TransferNotificationHelper.showProgress(
-                                context = appCtx,
-                                notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                                title = title,
-                                subtitle = subtitle,
-                                progress = pct,
-                                isUpload = true,
-                            )
-                        },
-                    )
-                    uploaded++
-                } catch (e: Exception) {
-                    emitMessage(e.message ?: "Failed to upload $fileName")
-                }
-            }
-
-            if (uploaded > 0) {
-                runCatching { tdlib.flushCloudIndex() }
-                val doneMsg = "Uploaded \"$topName\" ($uploaded files)"
-                emitMessage(doneMsg)
-                TransferNotificationHelper.showComplete(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                    title = "Folder upload complete",
-                    message = doneMsg,
-                    isUpload = true,
-                )
-            } else {
-                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_UPLOAD_ID)
-            }
-            _state.update { it.copy(transfer = null) }
+        runCatching {
+            appCtx.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        TransferCoordinator.enqueue(
+            context = appCtx,
+            task = TransferTask.UploadFolderTree(treeUri = treeUri, baseFolderId = _state.value.currentFolderId),
+        )
     }
 
-    // --- Downloads with Live Notification Bar Progress ---
+    // --- Downloads (Foreground Service so downloads continue smoothly outside the app) ---
     fun downloadFile(file: FileItem) {
-        val appCtx = getApplication<Application>()
-        viewModelScope.launch {
-            val title = "Downloading from Telegram"
-            _state.update {
-                it.copy(transfer = TransferProgress(title, file.name, 0.04f, isUpload = false))
-            }
-            TransferNotificationHelper.showProgress(
-                context = appCtx,
-                notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
-                title = title,
-                subtitle = file.name,
-                progress = 0.04f,
-                isUpload = false,
-                force = true,
-            )
-            try {
-                val saved = tdlib.saveToDeviceDownloads(file) { pct ->
-                    _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
-                    TransferNotificationHelper.showProgress(
-                        context = appCtx,
-                        notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
-                        title = title,
-                        subtitle = file.name,
-                        progress = pct,
-                        isUpload = false,
-                    )
-                }
-                emitMessage("Saved to $saved")
-                TransferNotificationHelper.showComplete(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
-                    title = "Download complete",
-                    message = "Saved ${file.name} to $saved",
-                    isUpload = false,
-                )
-            } catch (e: Exception) {
-                val errMsg = e.message ?: "Download failed"
-                emitMessage(errMsg)
-                TransferNotificationHelper.showComplete(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_DOWNLOAD_ID,
-                    title = "Download failed",
-                    message = errMsg,
-                    isUpload = false,
-                    isError = true,
-                )
-            } finally {
-                _state.update { it.copy(transfer = null) }
-            }
-        }
+        TransferCoordinator.enqueue(
+            context = getApplication(),
+            task = TransferTask.DownloadFiles(listOf(file)),
+        )
     }
 
     fun shareFile(file: FileItem) {
@@ -1234,88 +1052,10 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun backupApprovedDeviceFolders(onlyBucketId: String? = null) {
-        val appCtx = getApplication<Application>()
-        viewModelScope.launch {
-            val maxBytes = tdlib.userProfile.value?.maxFileSizeBytes ?: TelegramLimits.STANDARD_MAX_BYTES
-            val freshFolders = DeviceBackupScanner.scanPictureFolders(
-                context = appCtx,
-                manifest = tdlib.manifest.value,
-                prefs = autoUploadPrefs,
-                maxFileSizeBytes = maxBytes,
-            )
-            val targetFolders = freshFolders.filter { folder ->
-                folder.unbackedUpPhotos > 0 &&
-                    if (onlyBucketId != null) folder.bucketId == onlyBucketId else folder.approved
-            }
-            if (targetFolders.isEmpty()) {
-                emitMessage("All approved folders are already backed up!")
-                _state.update { it.copy(deviceFolders = freshFolders, hasScannedDeviceFolders = true) }
-                return@launch
-            }
-
-            val queue = targetFolders.flatMap { folder ->
-                folder.pendingItems.map { item -> folder.folderName to item }
-            }
-
-            var uploaded = 0
-            for ((idx, pair) in queue.withIndex()) {
-                val (exactFolderName, photo) = pair
-                val title = "Backing up $exactFolderName (${idx + 1}/${queue.size})"
-                _state.update {
-                    it.copy(transfer = TransferProgress(title, photo.displayName, 0.04f, isUpload = true))
-                }
-                TransferNotificationHelper.showProgress(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                    title = title,
-                    subtitle = photo.displayName,
-                    progress = 0.04f,
-                    isUpload = true,
-                    force = true,
-                )
-                try {
-                    val destFolderId = tdlib.ensureFolderPath(null, listOf(exactFolderName))
-                    tdlib.uploadUri(
-                        uri = photo.uri,
-                        folderId = destFolderId,
-                        saveIndexImmediately = false,
-                        onProgress = { pct ->
-                            _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = pct)) }
-                            TransferNotificationHelper.showProgress(
-                                context = appCtx,
-                                notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                                title = title,
-                                subtitle = photo.displayName,
-                                progress = pct,
-                                isUpload = true,
-                            )
-                        },
-                    )
-                    autoUploadPrefs.markUploaded(photo.mediaId)
-                    uploaded++
-                } catch (e: Exception) {
-                    emitMessage(e.message ?: "Failed to back up ${photo.displayName}")
-                }
-            }
-
-            if (uploaded > 0) {
-                runCatching { tdlib.flushCloudIndex() }
-                val folderSummary = if (targetFolders.size == 1) "\"${targetFolders.first().folderName}\"" else "${targetFolders.size} folders"
-                val doneMsg = "Backed up $uploaded picture${if (uploaded == 1) "" else "s"} to $folderSummary"
-                emitMessage(doneMsg)
-                TransferNotificationHelper.showComplete(
-                    context = appCtx,
-                    notificationId = TransferNotificationHelper.NOTIF_UPLOAD_ID,
-                    title = "Folder backup complete",
-                    message = doneMsg,
-                    isUpload = true,
-                )
-            } else {
-                TransferNotificationHelper.cancel(appCtx, TransferNotificationHelper.NOTIF_UPLOAD_ID)
-            }
-            _state.update { it.copy(transfer = null) }
-            scanDeviceFolders(silent = true)
-        }
+        TransferCoordinator.enqueue(
+            context = getApplication(),
+            task = TransferTask.BackupDeviceFolders(onlyBucketId = onlyBucketId),
+        )
     }
 
     private fun registerForegroundObserver() {

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.Folder
@@ -538,7 +539,11 @@ private fun SheetActionRow(
 }
 
 @Composable
-fun TransferProgressBanner(transfer: TransferProgress, modifier: Modifier = Modifier) {
+fun TransferProgressBanner(
+    transfer: TransferProgress,
+    onCancel: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val c = LocalTelefilesColors.current
     val animatedProgress by animateFloatAsState(
         targetValue = transfer.progress.coerceIn(0.04f, 1f),
@@ -561,7 +566,16 @@ fun TransferProgressBanner(transfer: TransferProgress, modifier: Modifier = Modi
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(transfer.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Text(
+                    text = transfer.label,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "${(transfer.progress * 100).toInt()}%",
                     style = TextStyle(
@@ -571,6 +585,24 @@ fun TransferProgressBanner(transfer: TransferProgress, modifier: Modifier = Modi
                         fontFeatureSettings = "tnum",
                     ),
                 )
+                if (onCancel != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        onClick = onCancel,
+                        shape = RoundedCornerShape(999.dp),
+                        color = c.surfacePill,
+                        modifier = Modifier.size(24.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel transfer",
+                                tint = c.textMuted,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(2.dp))
             Text(

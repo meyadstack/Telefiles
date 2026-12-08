@@ -1,6 +1,7 @@
 package com.telefiles.app.data
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -19,10 +20,17 @@ object TransferNotificationHelper {
     private const val CHANNEL_PROGRESS = "telefiles_transfers_progress"
     private const val CHANNEL_COMPLETE = "telefiles_transfers_done"
 
+    // Ongoing foreground progress IDs
+    const val NOTIF_FOREGROUND_ID = 2001
     const val NOTIF_UPLOAD_ID = 2001
     const val NOTIF_DOWNLOAD_ID = 2002
     const val NOTIF_AUTO_UPLOAD_ID = 2003
     const val NOTIF_UPDATE_ID = 2004
+
+    // Separate completion IDs so stopping the foreground service never removes the completion notice
+    const val NOTIF_UPLOAD_DONE_ID = 2011
+    const val NOTIF_DOWNLOAD_DONE_ID = 2012
+    const val NOTIF_AUTO_UPLOAD_DONE_ID = 2013
 
     private val lastPostedMs = ConcurrentHashMap<Int, Long>()
 
@@ -72,6 +80,44 @@ object TransferNotificationHelper {
         )
     }
 
+    /**
+     * Always returns a valid [Notification] suitable for `Service.startForeground()` or WorkManager `ForegroundInfo`,
+     * regardless of whether `POST_NOTIFICATIONS` has been granted.
+     */
+    fun buildProgressNotification(
+        context: Context,
+        title: String,
+        subtitle: String,
+        progress: Float,
+        isUpload: Boolean,
+        cancelPendingIntent: PendingIntent? = null,
+    ): Notification {
+        ensureChannels(context)
+        val pct = (progress * 100f).toInt().coerceIn(0, 100)
+        val icon = if (isUpload) android.R.drawable.stat_sys_upload else android.R.drawable.stat_sys_download
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(icon)
+            .setContentTitle(title)
+            .setContentText(if (pct > 0) "$subtitle ($pct%)" else subtitle)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setSilent(true)
+            .setProgress(100, pct, pct == 0)
+            .setContentIntent(openAppIntent(context))
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+
+        if (cancelPendingIntent != null) {
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Cancel",
+                cancelPendingIntent,
+            )
+        }
+        return builder.build()
+    }
+
     fun showProgress(
         context: Context,
         notificationId: Int,
@@ -80,6 +126,7 @@ object TransferNotificationHelper {
         progress: Float,
         isUpload: Boolean,
         force: Boolean = false,
+        cancelPendingIntent: PendingIntent? = null,
     ) {
         ensureChannels(context)
         if (!canNotify(context)) return
@@ -89,22 +136,16 @@ object TransferNotificationHelper {
         if (!force && now - prev < 350L) return
         lastPostedMs[notificationId] = now
 
-        val pct = (progress * 100f).toInt().coerceIn(0, 100)
-        val icon = if (isUpload) android.R.drawable.stat_sys_upload else android.R.drawable.stat_sys_download
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
-            .setSmallIcon(icon)
-            .setContentTitle(title)
-            .setContentText("$subtitle ($pct%)")
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setSilent(true)
-            .setProgress(100, pct, pct == 0)
-            .setContentIntent(openAppIntent(context))
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-
+        val notif = buildProgressNotification(
+            context = context,
+            title = title,
+            subtitle = subtitle,
+            progress = progress,
+            isUpload = isUpload,
+            cancelPendingIntent = cancelPendingIntent,
+        )
         runCatching {
-            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            NotificationManagerCompat.from(context).notify(notificationId, notif)
         }
     }
 

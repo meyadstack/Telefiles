@@ -4,7 +4,9 @@
 
 All files are stored uncompressed inside your private `Telefiles Cloud` Telegram channel, with nested folders and metadata synced via a pinned `telefiles-index.json` manifest.
 
-## Features (v2.4.1)
+## Features (v2.4.2)
+
+- **Uninterrupted Background Backups & Transfers (Foreground Service)**: Folder backups, uploads, downloads, and auto-uploads run in a dedicated Android `dataSync` Foreground Service with partial wake lock, Wi-Fi lock, live progress & Cancel button in the notification bar, and periodic cloud index checkpoints every 10 files — so transfers keep running at full speed when you switch apps or lock your phone.
 
 - **Multi-Select for Photos, Files & Folders**: Long-press any folder, album, photo, or file to enter selection mode, select all, and batch **Move**, **Hide / Unhide**, **Download**, **Share** (multi-item Android share sheet), or **Delete** (with optional local device removal).
 - **Biometric App Lock & True Hidden Folders Vault**: Lock the entire app with fingerprint, face unlock, or device PIN via AndroidX `BiometricPrompt`, and hide private folders completely from **Files**, **Gallery**, **Search**, **Category Filters**, and storage counts — accessible strictly inside **Settings → Hidden folders** after biometric unlock, auto-relocking when you leave the app.
@@ -26,7 +28,7 @@ All files are stored uncompressed inside your private `Telefiles Cloud` Telegram
 
 ## Download & Install
 
-Grab the latest **`Telefiles-v2.4.1.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
+Grab the latest **`Telefiles-v2.4.2.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
 
 ## Build from Source
 

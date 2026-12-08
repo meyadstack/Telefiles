@@ -2,10 +2,13 @@ package com.telefiles.app.data
 
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.provider.MediaStore
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -145,7 +148,30 @@ class AutoUploadWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
 
+    private suspend fun promoteToForeground(title: String, subtitle: String, progress: Float) {
+        val notif = TransferNotificationHelper.buildProgressNotification(
+            context = applicationContext,
+            title = title,
+            subtitle = subtitle,
+            progress = progress,
+            isUpload = true,
+        )
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                notif,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            ForegroundInfo(TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID, notif)
+        }
+        runCatching { setForeground(info) }
+    }
+
     override suspend fun doWork(): Result {
+        // Avoid duplicating work while a foreground backup/upload is already running
+        if (TransferCoordinator.isTransferRunning) return Result.success()
+
         val prefs = AutoUploadPrefs(applicationContext)
         val settings = prefs.getSettings()
         val approvedBuckets = settings.approvedBuckets
@@ -167,6 +193,8 @@ class AutoUploadWorker(
         }
 
         var uploadedCount = 0
+        var lastFlushed = 0
+        var hasMorePending = false
 
         // 1. Back up unbacked-up pictures from user-approved device folders using the EXACT folder name!
         if (approvedBuckets.isNotEmpty()) {
@@ -177,16 +205,23 @@ class AutoUploadWorker(
                 maxFileSizeBytes = user.maxFileSizeBytes,
             ).filter { it.approved && it.pendingItems.isNotEmpty() }
 
-            val allPending = folders.flatMap { folder ->
+            val allItems = folders.flatMap { folder ->
                 folder.pendingItems.map { item -> folder.folderName to item }
-            }.take(30)
+            }
+            val batch = allItems.take(200)
+            if (allItems.size > batch.size) hasMorePending = true
 
-            for ((idx, pair) in allPending.withIndex()) {
+            if (batch.isNotEmpty()) {
+                promoteToForeground("Backing up photos", "Starting background backup...", 0.04f)
+            }
+
+            for ((idx, pair) in batch.withIndex()) {
                 val (exactFolderName, photo) = pair
+                val title = "Backing up $exactFolderName (${idx + 1}/${batch.size})"
                 TransferNotificationHelper.showProgress(
                     context = applicationContext,
                     notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
-                    title = "Backing up $exactFolderName (${idx + 1}/${allPending.size})",
+                    title = title,
                     subtitle = photo.displayName,
                     progress = 0.05f,
                     isUpload = true,
@@ -202,7 +237,7 @@ class AutoUploadWorker(
                             TransferNotificationHelper.showProgress(
                                 context = applicationContext,
                                 notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
-                                title = "Backing up $exactFolderName (${idx + 1}/${allPending.size})",
+                                title = title,
                                 subtitle = photo.displayName,
                                 progress = pct,
                                 isUpload = true,
@@ -214,6 +249,10 @@ class AutoUploadWorker(
                 if (ok) {
                     prefs.markUploaded(photo.mediaId)
                     uploadedCount++
+                    if (uploadedCount - lastFlushed >= 10) {
+                        runCatching { tdlib.flushCloudIndex() }
+                        lastFlushed = uploadedCount
+                    }
                 }
             }
         }
@@ -258,14 +297,19 @@ class AutoUploadWorker(
                 }
             }
 
-            val batch = pendingIds.take(20)
+            val batch = pendingIds.take(100)
+            if (pendingIds.size > batch.size) hasMorePending = true
+            if (batch.isNotEmpty() && uploadedCount == 0) {
+                promoteToForeground("Auto-uploading photos", "Starting background backup...", 0.04f)
+            }
             for ((idx, mediaId) in batch.withIndex()) {
                 val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId)
                 val meta = tdlib.queryUriMeta(contentUri)
+                val title = "Auto-uploading photo (${idx + 1}/${batch.size})"
                 TransferNotificationHelper.showProgress(
                     context = applicationContext,
                     notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
-                    title = "Auto-uploading photo (${idx + 1}/${batch.size})",
+                    title = title,
                     subtitle = meta.name,
                     progress = 0.05f,
                     isUpload = true,
@@ -280,7 +324,7 @@ class AutoUploadWorker(
                             TransferNotificationHelper.showProgress(
                                 context = applicationContext,
                                 notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
-                                title = "Auto-uploading photo (${idx + 1}/${batch.size})",
+                                title = title,
                                 subtitle = meta.name,
                                 progress = pct,
                                 isUpload = true,
@@ -292,22 +336,31 @@ class AutoUploadWorker(
                 if (ok) {
                     prefs.markUploaded(mediaId)
                     uploadedCount++
+                    if (uploadedCount - lastFlushed >= 10) {
+                        runCatching { tdlib.flushCloudIndex() }
+                        lastFlushed = uploadedCount
+                    }
                 }
             }
         }
 
-        if (uploadedCount > 0) {
+        if (uploadedCount > lastFlushed) {
             runCatching { tdlib.flushCloudIndex() }
+        }
+        if (uploadedCount > 0) {
+            TransferCoordinator.emitBackupTick()
             TransferNotificationHelper.showComplete(
                 context = applicationContext,
-                notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_ID,
+                notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_DONE_ID,
                 title = "Photo backup complete",
                 message = "Backed up $uploadedCount picture${if (uploadedCount == 1) "" else "s"} to Telegram Cloud.",
                 isUpload = true,
             )
         }
 
-        if (prefs.hasActiveBackup()) {
+        if (hasMorePending && prefs.hasActiveBackup()) {
+            AutoUploadScheduler.triggerImmediateSync(applicationContext)
+        } else if (prefs.hasActiveBackup()) {
             AutoUploadScheduler.scheduleMediaObserver(applicationContext)
         }
         return Result.success()

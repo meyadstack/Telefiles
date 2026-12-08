@@ -722,7 +722,10 @@ fun TelefilesApp(
                                     vm.backupApprovedDeviceFolders(onlyBucketId)
                                 },
                                 onSaveAutoUpload = ::requestAutoUploadSave,
-                                onSyncPhotosNow = vm::syncNewPhotosNow,
+                                onSyncPhotosNow = {
+                                    ensureNotificationPermission()
+                                    vm.syncNewPhotosNow()
+                                },
                                 onCheckUpdates = vm::checkForUpdates,
                                 onInstallUpdate = {
                                     ensureNotificationPermission()
@@ -745,7 +748,12 @@ fun TelefilesApp(
                     .navigationBarsPadding()
                     .padding(bottom = 84.dp),
             ) {
-                state.transfer?.let { transfer -> TransferProgressBanner(transfer = transfer) }
+                state.transfer?.let { transfer ->
+                    TransferProgressBanner(
+                        transfer = transfer,
+                        onCancel = vm::cancelActiveTransfer,
+                    )
+                }
             }
 
             // High-contrast floating Add (+) button (hidden on Settings and during Multi-Select)

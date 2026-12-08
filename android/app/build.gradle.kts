@@ -13,8 +13,8 @@ android {
         applicationId = "com.telefiles.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.4.1"
+        versionCode = 9
+        versionName = "2.4.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
