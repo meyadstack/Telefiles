@@ -7,6 +7,7 @@ import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -1004,9 +1005,11 @@ class TdLibManager private constructor(private val appContext: Context) {
 
             val serverMsgId = sentMsg.id shr 20
 
-            // Generate upright EXIF-corrected local thumbnail immediately
+            // Generate upright EXIF-corrected image thumbnail or video frame thumbnail immediately
             if (mediaKind == "image") {
                 createLocalCachedThumbnail(tempFile, serverMsgId)
+            } else if (mediaKind == "video") {
+                createLocalVideoThumbnail(tempFile, serverMsgId)
             }
 
             val now = Instant.now().toString()
@@ -1125,6 +1128,102 @@ class TdLibManager private constructor(private val appContext: Context) {
         }
     }
 
+    private fun createLocalVideoThumbnail(videoFile: File, serverMsgId: Long) {
+        runCatching {
+            val thumbDir = File(appContext.cacheDir, THUMBS_DIR_NAME).apply { mkdirs() }
+            val thumbFile = File(thumbDir, "$serverMsgId.jpg")
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(videoFile.absolutePath)
+                val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        1_000_000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        480,
+                        480,
+                    ) ?: retriever.getScaledFrameAtTime(
+                        0L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        480,
+                        480,
+                    )
+                } else {
+                    retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } ?: return
+                FileOutputStream(thumbFile).use { out ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                }
+                bmp.recycle()
+                localThumbCache[serverMsgId] = thumbFile.absolutePath
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+
+    /**
+     * Safely clears Telefiles' local media & thumbnail cache (`tdlib_files` + `cacheDir`)
+     * without signing out of Telegram or deleting any cloud files.
+     * Returns approximate bytes freed on disk.
+     */
+    suspend fun clearLocalMediaCache(): Long = withContext(Dispatchers.IO) {
+        val tdFilesDir = File(appContext.filesDir, "tdlib_files")
+        val beforeBytes = dirSizeBytes(tdFilesDir) + dirSizeBytes(appContext.cacheDir)
+
+        // Ask TDLib cleanly to purge cached media files (keeps login session & database intact)
+        runCatching {
+            sendSuspend(
+                TdApi.OptimizeStorage(
+                    0L,
+                    0,
+                    0,
+                    0,
+                    null,
+                    longArrayOf(),
+                    longArrayOf(),
+                    true,
+                    0,
+                ),
+            )
+        }
+
+        // Remove any leftover files in tdlib_files subdirectories (documents, photos, videos, thumbnails, temp)
+        runCatching {
+            tdFilesDir.listFiles()?.forEach { child ->
+                if (child.isDirectory) {
+                    child.deleteRecursively()
+                    child.mkdirs()
+                } else {
+                    child.delete()
+                }
+            }
+        }
+
+        // Clear Telefiles' own cache directories (thumbs_v2, uploads, shared, Coil image_cache)
+        localThumbCache.clear()
+        runCatching {
+            appContext.cacheDir.listFiles()?.forEach { child ->
+                if (child.name != "index") {
+                    child.deleteRecursively()
+                }
+            }
+        }
+
+        val afterBytes = dirSizeBytes(tdFilesDir) + dirSizeBytes(appContext.cacheDir)
+        (beforeBytes - afterBytes).coerceAtLeast(0L)
+    }
+
+    private fun dirSizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        var total = 0L
+        dir.listFiles()?.forEach { child ->
+            total += if (child.isDirectory) dirSizeBytes(child) else child.length()
+        }
+        return total
+    }
+
     // --- Direct Telegram Download & Thumbnails ---
     private suspend fun downloadTdFile(tdFile: TdApi.File, onProgress: ((Float) -> Unit)?): String {
         if (tdFile.local.isDownloadingCompleted && tdFile.local.path.isNotBlank() && File(tdFile.local.path).exists()) {
@@ -1159,7 +1258,7 @@ class TdLibManager private constructor(private val appContext: Context) {
     }
 
     suspend fun getThumbnailPath(file: FileItem): String? = withContext(Dispatchers.IO) {
-        if (file.mediaKind != "image") return@withContext null
+        if (file.mediaKind != "image" && file.mediaKind != "video") return@withContext null
         localThumbCache[file.telegramMessageId]?.takeIf { File(it).exists() }?.let { return@withContext it }
 
         val diskThumb = File(appContext.cacheDir, "$THUMBS_DIR_NAME/${file.telegramMessageId}.jpg")
@@ -1171,6 +1270,33 @@ class TdLibManager private constructor(private val appContext: Context) {
         val chatId = if (storageChatId != 0L) storageChatId else return@withContext null
         val msg = runCatching { sendSuspend(TdApi.GetMessage(chatId, file.telegramMessageId shl 20)) }.getOrNull()
             ?: return@withContext null
+
+        if (file.mediaKind == "video") {
+            val content = msg.content
+            val localVideoPath = when (content) {
+                is TdApi.MessageDocument -> content.document.document.local.takeIf { it.isDownloadingCompleted }?.path
+                is TdApi.MessageVideo -> content.video.video.local.takeIf { it.isDownloadingCompleted }?.path
+                else -> null
+            }
+            if (!localVideoPath.isNullOrBlank() && File(localVideoPath).exists()) {
+                createLocalVideoThumbnail(File(localVideoPath), file.telegramMessageId)
+                localThumbCache[file.telegramMessageId]?.let { return@withContext it }
+            }
+            val thumbTdFile = when (content) {
+                is TdApi.MessageDocument -> content.document.thumbnail?.file
+                is TdApi.MessageVideo -> content.video.thumbnail?.file
+                else -> null
+            }
+            if (thumbTdFile != null) {
+                val path = runCatching { downloadTdFile(thumbTdFile, null) }.getOrNull()
+                if (!path.isNullOrBlank()) {
+                    localThumbCache[file.telegramMessageId] = path
+                    return@withContext path
+                }
+            }
+            return@withContext null
+        }
+
         val doc = (msg.content as? TdApi.MessageDocument)?.document ?: return@withContext null
 
         // For standard photos <= 16 MB, download the actual image once so our thumbnail has 100% accurate EXIF upright rotation!
@@ -1204,7 +1330,11 @@ class TdLibManager private constructor(private val appContext: Context) {
         } ?: throw TdLibException("Media not found in Telegram message.")
 
         val path = downloadTdFile(tdFile, onProgress)
-        File(path)
+        val resultFile = File(path)
+        if (file.mediaKind == "video" && localThumbCache[file.telegramMessageId] == null) {
+            createLocalVideoThumbnail(resultFile, file.telegramMessageId)
+        }
+        resultFile
     }
 
     suspend fun saveToDeviceDownloads(file: FileItem, onProgress: (Float) -> Unit): String = withContext(Dispatchers.IO) {

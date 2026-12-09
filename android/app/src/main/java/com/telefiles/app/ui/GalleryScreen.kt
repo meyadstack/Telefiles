@@ -642,9 +642,10 @@ private fun MediaTile(
                     .background(Slate900),
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.22f), modifier = Modifier.size(36.dp)) {
+                TelegramThumbImage(file = file, tdlib = tdlib, modifier = Modifier.fillMaxSize())
+                Surface(shape = CircleShape, color = Color(0xB3111114), modifier = Modifier.size(38.dp)) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White)
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                 }
             }

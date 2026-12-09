@@ -25,6 +25,8 @@ import com.telefiles.app.data.CloudIndexManifest
 import com.telefiles.app.data.DeviceBackupScanner
 import com.telefiles.app.data.DeviceDeleteOutcome
 import com.telefiles.app.data.DeviceFolderBackupStatus
+import com.telefiles.app.data.DeviceStorageAnalyzer
+import com.telefiles.app.data.DeviceStorageBreakdown
 import com.telefiles.app.data.FileCategoryFilter
 import com.telefiles.app.data.FileItem
 import com.telefiles.app.data.FolderItem
@@ -42,6 +44,7 @@ import com.telefiles.app.data.TransferNotificationHelper
 import com.telefiles.app.data.TransferTask
 import com.telefiles.app.data.UpdateReleaseInfo
 import com.telefiles.app.data.UserProfile
+import com.telefiles.app.data.formatBytes
 import com.telefiles.app.data.resolveEffectiveTimestampMs
 import com.telefiles.app.ui.theme.ThemeMode
 import kotlinx.coroutines.delay
@@ -116,6 +119,11 @@ data class TelefilesUiState(
     val deviceFolders: List<DeviceFolderBackupStatus> = emptyList(),
     val scanningDeviceFolders: Boolean = false,
     val hasScannedDeviceFolders: Boolean = false,
+
+    // Device storage breakdown (Telefiles vs Telegram pie chart)
+    val deviceStorage: DeviceStorageBreakdown = DeviceStorageBreakdown(),
+    val loadingStorage: Boolean = false,
+    val clearingCache: Boolean = false,
 
     // In-app updater state
     val checkingUpdate: Boolean = false,
@@ -208,6 +216,9 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (hasPhotoReadPermission()) {
                             scanDeviceFolders(silent = true)
+                        }
+                        if (!_state.value.deviceStorage.measured) {
+                            refreshDeviceStorage(silent = true)
                         }
                     }
                 }
@@ -756,6 +767,9 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         applyManifestAndUser(tdlib.userProfile.value, tdlib.manifest.value)
+        if (tab == MainTab.SETTINGS) {
+            refreshDeviceStorage(silent = _state.value.deviceStorage.measured)
+        }
     }
 
     fun navigateToFolder(folderId: String?, switchToTab: MainTab? = null) {
@@ -1141,6 +1155,36 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             delay(3000)
             _state.update { it.copy(autoUpload = autoUploadPrefs.getSettings()) }
+        }
+    }
+
+    // --- Device Storage Pie Chart & Local Cache Cleaner ---
+    fun refreshDeviceStorage(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) _state.update { it.copy(loadingStorage = true) }
+            try {
+                val breakdown = DeviceStorageAnalyzer.measure(getApplication())
+                _state.update { it.copy(deviceStorage = breakdown, loadingStorage = false) }
+            } catch (_: Exception) {
+                _state.update { it.copy(loadingStorage = false) }
+            }
+        }
+    }
+
+    fun clearTelefilesCache() {
+        if (_state.value.clearingCache) return
+        viewModelScope.launch {
+            _state.update { it.copy(clearingCache = true) }
+            try {
+                val freedBytes = tdlib.clearLocalMediaCache()
+                val breakdown = DeviceStorageAnalyzer.measure(getApplication())
+                _state.update { it.copy(deviceStorage = breakdown, clearingCache = false) }
+                val freedLabel = if (freedBytes > 0L) formatBytes(freedBytes) else "local"
+                emitMessage("Cleared $freedLabel Telefiles cache · cloud files untouched")
+            } catch (e: Exception) {
+                _state.update { it.copy(clearingCache = false) }
+                emitMessage(e.message ?: "Could not clear Telefiles cache")
+            }
         }
     }
 

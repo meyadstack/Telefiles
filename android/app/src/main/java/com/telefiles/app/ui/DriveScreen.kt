@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VideoFile
@@ -512,7 +513,7 @@ fun TelegramThumbImage(
     var localPath by remember(file.telegramMessageId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(file.telegramMessageId) {
-        if (file.mediaKind == "image") {
+        if (file.mediaKind == "image" || file.mediaKind == "video") {
             localPath = tdlib.getThumbnailPath(file)
         }
     }
@@ -792,13 +793,34 @@ private fun FileRowCard(
                 Spacer(Modifier.width(10.dp))
             }
 
-            TelegramThumbImage(
-                file = file,
-                tdlib = tdlib,
+            Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(10.dp)),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                TelegramThumbImage(
+                    file = file,
+                    tdlib = tdlib,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (file.mediaKind == "video") {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xB3111114),
+                        modifier = Modifier.size(22.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Video",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
 
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

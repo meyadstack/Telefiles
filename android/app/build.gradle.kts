@@ -13,8 +13,8 @@ android {
         applicationId = "com.telefiles.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.4.3"
+        versionCode = 11
+        versionName = "2.5.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -80,6 +80,10 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+
+    // In-app Video Playback (Media3 ExoPlayer)
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
 
     // JSON, Coroutines, Coil (local cached images), OkHttp (GitHub Releases in-app updater)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

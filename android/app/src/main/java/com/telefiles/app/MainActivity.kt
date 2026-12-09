@@ -7,6 +7,7 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -207,6 +208,9 @@ fun TelefilesApp(
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     suppressNextBackgroundLock = false
+                    if (vm.state.value.user != null) {
+                        vm.refreshDeviceStorage(silent = vm.state.value.deviceStorage.measured)
+                    }
                 }
                 else -> Unit
             }
@@ -739,6 +743,20 @@ fun TelefilesApp(
                                     ensureNotificationPermission()
                                     vm.syncNewPhotosNow()
                                 },
+                                onRefreshStorage = { vm.refreshDeviceStorage(silent = false) },
+                                onRequestUsageAccess = {
+                                    suppressNextBackgroundLock = true
+                                    val pkgIntent = Intent(
+                                        Settings.ACTION_USAGE_ACCESS_SETTINGS,
+                                        Uri.parse("package:${context.packageName}"),
+                                    )
+                                    val fallbackIntent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                                    runCatching { context.startActivity(pkgIntent) }
+                                        .onFailure {
+                                            runCatching { context.startActivity(fallbackIntent) }
+                                        }
+                                },
+                                onClearTelefilesCache = vm::clearTelefilesCache,
                                 onCheckUpdates = vm::checkForUpdates,
                                 onInstallUpdate = {
                                     ensureNotificationPermission()

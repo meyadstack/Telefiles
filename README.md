@@ -4,7 +4,11 @@
 
 All files are stored uncompressed inside your private `Telefiles Cloud` Telegram channel, with nested folders and metadata synced via a pinned `telefiles-index.json` manifest.
 
-## Features (v2.4.3)
+## Features (v2.5.0)
+
+- **In-App Video Player (Media3 ExoPlayer) & Video Thumbnails**: Tap any backed-up video in **Gallery** or **Files** to play it right inside Telefiles with native transport controls, seek scrubbing, instant cached playback (or live download progress), automatic pause when swiping pages or backgrounding, and real video frame thumbnails across folders and albums.
+
+- **Device Storage Pie Chart (Telefiles vs. Telegram) & Cache Cleaner**: Visualize how much on-device storage **Telefiles** (cache & downloaded media vs. app & session DB) and **Telegram** (app & data vs. cache, via Android Usage Access) use on your phone with an animated donut pie chart, phone storage bar, and one-tap **Clear Telefiles cache** that frees local cache without touching your session or cloud files.
 
 - **Automatic Photos & Videos Backup (Same Folders)**: Both **Device Folder Backup** and **Auto-Upload** now automatically detect, observe, and back up **both photos and videos** into the exact same folder (`Camera`, `Marriage Picture`, etc.) — never creating separate video folders.
 
@@ -30,7 +34,7 @@ All files are stored uncompressed inside your private `Telefiles Cloud` Telegram
 
 ## Download & Install
 
-Grab the latest **`Telefiles-v2.4.3.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
+Grab the latest **`Telefiles-v2.5.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
 
 ## Build from Source
 

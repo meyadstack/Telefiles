@@ -1,5 +1,9 @@
 package com.telefiles.app.ui
 
+import android.net.Uri
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -46,9 +50,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,9 +72,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.telefiles.app.data.FileItem
@@ -245,9 +259,9 @@ fun PreviewDialog(
                 }
             }
 
-            // Bottom Swipe Indicator Pill
+            // Bottom Swipe Indicator Pill (hidden during video playback so ExoPlayer seekbar stays unobstructed)
             AnimatedVisibility(
-                visible = chromeVisible && pageItems.size > 1,
+                visible = chromeVisible && pageItems.size > 1 && activeFile.mediaKind != "video",
                 enter = slideInVertically(tween(260, easing = TelefilesMotion.SmoothOut)) { it } + fadeIn(tween(240)),
                 exit = slideOutVertically(tween(220, easing = TelefilesMotion.SmoothInOut)) { it } + fadeOut(tween(200)),
                 modifier = Modifier
@@ -273,6 +287,68 @@ fun PreviewDialog(
     }
 }
 
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoPlayerSurface(
+    videoFile: File,
+    isCurrentPage: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val exoPlayer = remember(videoFile.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
+            prepare()
+            playWhenReady = isCurrentPage
+        }
+    }
+
+    LaunchedEffect(isCurrentPage) {
+        exoPlayer.playWhenReady = isCurrentPage
+        if (!isCurrentPage) {
+            exoPlayer.pause()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            exoPlayer.release()
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                player = exoPlayer
+                useController = true
+                controllerShowTimeoutMs = 3000
+                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                setShowNextButton(false)
+                setShowPreviousButton(false)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+        },
+        update = { view ->
+            if (view.player !== exoPlayer) {
+                view.player = exoPlayer
+            }
+        },
+        modifier = modifier,
+    )
+}
+
 @Composable
 private fun PreviewPageContent(
     file: FileItem,
@@ -292,6 +368,7 @@ private fun PreviewPageContent(
     var fullFile by remember(file.id) { mutableStateOf<File?>(null) }
     var downloadProgress by remember(file.id) { mutableFloatStateOf(0f) }
     var loadError by remember(file.id) { mutableStateOf<String?>(null) }
+    var retryTick by remember(file.id) { mutableIntStateOf(0) }
 
     LaunchedEffect(isCurrentPage) {
         if (!isCurrentPage && animScale.value > 1f) {
@@ -301,16 +378,23 @@ private fun PreviewPageContent(
     }
 
     LaunchedEffect(file.id) {
-        if (file.mediaKind == "image") {
+        if (file.mediaKind == "image" || file.mediaKind == "video") {
             thumbPath = tdlib.getThumbnailPath(file)
-            loadError = null
-            downloadProgress = 0.05f
-            try {
-                fullFile = tdlib.downloadFileToLocalCache(file) { pct -> downloadProgress = pct }
-            } catch (e: Exception) {
-                if (thumbPath == null) {
-                    loadError = e.message ?: "Failed to load image from Telegram"
-                }
+        }
+    }
+
+    LaunchedEffect(file.id, isCurrentPage, retryTick) {
+        if (fullFile != null) return@LaunchedEffect
+        val shouldDownloadFull = file.mediaKind == "image" || (file.mediaKind == "video" && isCurrentPage)
+        if (!shouldDownloadFull) return@LaunchedEffect
+
+        loadError = null
+        downloadProgress = 0.04f
+        try {
+            fullFile = tdlib.downloadFileToLocalCache(file) { pct -> downloadProgress = pct }
+        } catch (e: Exception) {
+            if (file.mediaKind == "video" || thumbPath == null) {
+                loadError = e.message ?: "Failed to load ${file.mediaKind} from Telegram"
             }
         }
     }
@@ -440,6 +524,86 @@ private fun PreviewPageContent(
                         color = Color(0xFF94A3B8),
                         fontSize = 12.sp,
                     )
+                }
+            }
+        }
+    } else if (file.mediaKind == "video") {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = 64.dp)
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                fullFile != null -> {
+                    VideoPlayerSurface(
+                        videoFile = fullFile!!,
+                        isCurrentPage = isCurrentPage,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                loadError != null -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(24.dp),
+                    ) {
+                        Text(loadError!!, color = Color(0xFFFCA5A5), fontSize = 13.sp)
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = { retryTick++ },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5F5F7), contentColor = Color(0xFF111114)),
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text("Retry playback", color = Color(0xFF111114), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                else -> {
+                    if (thumbPath != null) {
+                        AsyncImage(
+                            model = remember(thumbPath) {
+                                ImageRequest.Builder(context)
+                                    .data(File(thumbPath!!))
+                                    .crossfade(true)
+                                    .build()
+                            },
+                            contentDescription = file.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xD90F172A),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            CircularProgressIndicator(
+                                progress = { downloadProgress.coerceIn(0.05f, 1f) },
+                                color = TelefilesBlue,
+                                trackColor = Color(0xFF334155),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = "Loading video (${(downloadProgress * 100).toInt()}%)",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = formatBytes(file.size),
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
                 }
             }
         }

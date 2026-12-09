@@ -2,8 +2,10 @@ package com.telefiles.app.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Storage
@@ -60,12 +64,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,12 +82,14 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.telefiles.app.BuildConfig
 import com.telefiles.app.data.DeviceFolderBackupStatus
+import com.telefiles.app.data.DeviceStorageBreakdown
 import com.telefiles.app.data.FolderItem
 import com.telefiles.app.data.TelegramLimits
 import com.telefiles.app.data.formatBytes
 import com.telefiles.app.data.formatCount
 import com.telefiles.app.ui.theme.LocalTelefilesColors
 import com.telefiles.app.ui.theme.ThemeMode
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -94,6 +105,9 @@ fun SettingsScreen(
     onBackupApprovedFolders: (onlyBucketId: String?) -> Unit,
     onSaveAutoUpload: (Boolean, String?, String) -> Unit,
     onSyncPhotosNow: () -> Unit,
+    onRefreshStorage: () -> Unit,
+    onRequestUsageAccess: () -> Unit,
+    onClearTelefilesCache: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
     onLogout: () -> Unit,
@@ -202,7 +216,19 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Privacy & Security Card (Biometric App Lock + Hidden Folders Vault)
+        // 2. Device Storage Pie Chart (Telefiles vs Telegram + Local Cache Cleaner)
+        item(key = "device_storage_card") {
+            DeviceStoragePieCard(
+                storage = state.deviceStorage,
+                loading = state.loadingStorage,
+                clearingCache = state.clearingCache,
+                onRefresh = onRefreshStorage,
+                onRequestUsageAccess = onRequestUsageAccess,
+                onClearCache = onClearTelefilesCache,
+            )
+        }
+
+        // 3. Privacy & Security Card (Biometric App Lock + Hidden Folders Vault)
         item(key = "security_card") {
             SettingsPanelCard {
                 Text("Privacy and security", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
@@ -809,6 +835,452 @@ private fun SettingsPanelCard(
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             content()
+        }
+    }
+}
+
+private data class StoragePieSlice(
+    val label: String,
+    val bytes: Long,
+    val color: Color,
+)
+
+@Composable
+private fun DeviceStoragePieCard(
+    storage: DeviceStorageBreakdown,
+    loading: Boolean,
+    clearingCache: Boolean,
+    onRefresh: () -> Unit,
+    onRequestUsageAccess: () -> Unit,
+    onClearCache: () -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    val telegramMeasured = storage.telegramInstalled && storage.telegramUsageAccessGranted
+
+    val telefilesCacheColor = if (c.isDark) Color(0xFF5A84FF) else Color(0xFF2451EC)
+    val telefilesAppColor = if (c.isDark) Color(0xFFD4D4D8) else Color(0xFF18181B)
+    val telegramDataColor = if (c.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val telegramCacheColor = if (c.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+
+    val slices = remember(storage, c.isDark) {
+        buildList {
+            if (storage.telefilesMediaCacheBytes > 0L) {
+                add(StoragePieSlice("Telefiles cache & media", storage.telefilesMediaCacheBytes, telefilesCacheColor))
+            }
+            if (storage.telefilesAppAndDbBytes > 0L) {
+                add(StoragePieSlice("Telefiles app & session", storage.telefilesAppAndDbBytes, telefilesAppColor))
+            }
+            if (telegramMeasured) {
+                if (storage.telegramAppAndDataBytes > 0L) {
+                    add(StoragePieSlice("${storage.telegramLabel} app & data", storage.telegramAppAndDataBytes, telegramDataColor))
+                }
+                if (storage.telegramCacheBytes > 0L) {
+                    add(StoragePieSlice("${storage.telegramLabel} cache", storage.telegramCacheBytes, telegramCacheColor))
+                }
+            }
+        }
+    }
+
+    val chartTotalBytes = remember(slices) { slices.sumOf { it.bytes }.coerceAtLeast(0L) }
+    val sweepProgress by animateFloatAsState(
+        targetValue = if (storage.measured && chartTotalBytes > 0L) 1f else 0f,
+        animationSpec = tween(durationMillis = 560, easing = TelefilesMotion.SmoothOut),
+        label = "storage_pie_sweep",
+    )
+
+    SettingsPanelCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Device storage", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Phone space used by Telefiles and Telegram",
+                    fontSize = 13.sp,
+                    color = c.textMuted,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                onClick = { if (!loading) onRefresh() },
+                shape = CircleShape,
+                color = c.surfacePill,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = c.textPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh device storage",
+                            tint = c.textPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        if (!storage.measured && loading) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = c.textPrimary)
+                Spacer(Modifier.width(10.dp))
+                Text("Measuring device storage", fontSize = 13.sp, color = c.textMuted)
+            }
+        } else {
+            // Animated Donut Pie Chart
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                val trackColor = c.surfacePill
+                Box(
+                    modifier = Modifier.size(172.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 22.dp.toPx()
+                        val inset = strokePx / 2f
+                        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                        val topLeft = Offset(inset, inset)
+
+                        // Background ring track
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+                        )
+
+                        if (chartTotalBytes > 0L && slices.isNotEmpty()) {
+                            val gapDeg = if (slices.size > 1) 2.6f else 0f
+                            val availableDeg = (360f - gapDeg * slices.size).coerceAtLeast(1f)
+                            val rawSweeps = slices.map { slice ->
+                                (slice.bytes.toFloat() / chartTotalBytes.toFloat()) * availableDeg
+                            }
+                            // Ensure tiny non-zero slices remain legible (at least 3.5 deg) while preserving total angle
+                            val minVisible = if (slices.size > 1) 3.5f else 360f
+                            val boosted = rawSweeps.map { it.coerceAtLeast(minVisible) }
+                            val boostSum = boosted.sum().coerceAtLeast(1f)
+                            val normalizedSweeps = boosted.map { (it / boostSum) * availableDeg }
+
+                            var startAngle = -90f
+                            slices.forEachIndexed { idx, slice ->
+                                val sweep = normalizedSweeps[idx] * sweepProgress
+                                if (sweep > 0.2f) {
+                                    drawArc(
+                                        color = slice.color,
+                                        startAngle = startAngle,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = Stroke(width = strokePx, cap = StrokeCap.Butt),
+                                    )
+                                }
+                                startAngle += normalizedSweeps[idx] + gapDeg
+                            }
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 28.dp),
+                    ) {
+                        Text(
+                            text = formatBytes(chartTotalBytes),
+                            style = TextStyle(
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.textPrimary,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (telegramMeasured) "Telefiles + ${storage.telegramLabel}" else "Telefiles",
+                            fontSize = 11.sp,
+                            color = c.textMuted,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            // Side-by-side Telefiles vs Telegram headline summary
+            Row(modifier = Modifier.fillMaxWidth()) {
+                val telefilesPct = if (chartTotalBytes > 0L) {
+                    ((storage.telefilesTotalBytes.toDouble() / chartTotalBytes) * 100).roundToInt()
+                } else 0
+                val telegramPct = if (telegramMeasured && chartTotalBytes > 0L) {
+                    ((storage.telegramTotalBytes.toDouble() / chartTotalBytes) * 100).roundToInt()
+                } else 0
+
+                StatColumn(
+                    label = if (telegramMeasured) "Telefiles · $telefilesPct%" else "Telefiles on device",
+                    value = formatBytes(storage.telefilesTotalBytes),
+                    modifier = Modifier.weight(1f),
+                )
+                StatColumn(
+                    label = when {
+                        telegramMeasured -> "${storage.telegramLabel} · $telegramPct%"
+                        storage.telegramInstalled -> "${storage.telegramLabel} · Grant access"
+                        else -> "Telegram app"
+                    },
+                    value = when {
+                        telegramMeasured -> formatBytes(storage.telegramTotalBytes)
+                        storage.telegramInstalled -> "—"
+                        else -> "Not installed"
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = c.border, thickness = 1.dp)
+            Spacer(Modifier.height(12.dp))
+
+            // Slice breakdown legend
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                slices.forEach { slice ->
+                    val pct = if (chartTotalBytes > 0L) {
+                        ((slice.bytes.toDouble() / chartTotalBytes) * 100.0)
+                    } else 0.0
+                    val pctLabel = when {
+                        pct <= 0.0 -> "0%"
+                        pct < 1.0 -> "<1%"
+                        else -> "${pct.roundToInt()}%"
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(slice.color),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = slice.label,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.textPrimary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = formatBytes(slice.bytes),
+                            style = TextStyle(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.textPrimary,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = pctLabel,
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                color = c.textMuted,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(34.dp),
+                        )
+                    }
+                }
+            }
+
+            // Phone total storage context bar
+            if (storage.deviceTotalBytes > 0L) {
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = c.border, thickness = 1.dp)
+                Spacer(Modifier.height(12.dp))
+
+                val combinedFraction = (storage.combinedAppsBytes.toFloat() / storage.deviceTotalBytes.toFloat())
+                    .coerceIn(0f, 1f)
+                val usedFraction = (storage.deviceUsedBytes.toFloat() / storage.deviceTotalBytes.toFloat())
+                    .coerceIn(combinedFraction, 1f)
+                val otherUsedFraction = (usedFraction - combinedFraction).coerceAtLeast(0f)
+                val combinedPctOfPhone = (storage.combinedAppsBytes.toDouble() / storage.deviceTotalBytes * 100.0)
+                val combinedPctStr = if (combinedPctOfPhone < 0.1 && storage.combinedAppsBytes > 0L) {
+                    "<0.1%"
+                } else {
+                    String.format(java.util.Locale.US, "%.1f%%", combinedPctOfPhone)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Phone storage", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
+                    Text(
+                        text = "${formatBytes(storage.deviceFreeBytes)} free of ${formatBytes(storage.deviceTotalBytes)}",
+                        style = TextStyle(fontSize = 12.sp, color = c.textMuted, fontFeatureSettings = "tnum"),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(c.surfacePill),
+                ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (combinedFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(combinedFraction.coerceAtLeast(0.015f))
+                                    .height(8.dp)
+                                    .background(telefilesCacheColor),
+                            )
+                        }
+                        if (otherUsedFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth((otherUsedFraction / (1f - combinedFraction.coerceAtLeast(0.015f))).coerceIn(0f, 1f))
+                                    .height(8.dp)
+                                    .background(c.borderStrong),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (telegramMeasured) {
+                        "Telefiles + ${storage.telegramLabel} take $combinedPctStr of total phone storage"
+                    } else {
+                        "Telefiles takes $combinedPctStr of total phone storage"
+                    },
+                    style = TextStyle(fontSize = 12.sp, color = c.textMuted, fontFeatureSettings = "tnum"),
+                )
+            }
+
+            // Action 1: Grant Usage Access to measure official Telegram app size
+            if (storage.telegramInstalled && !storage.telegramUsageAccessGranted) {
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = onRequestUsageAccess,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = c.primaryButtonBg,
+                        contentColor = c.primaryButtonText,
+                    ),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PieChart,
+                        contentDescription = null,
+                        tint = c.primaryButtonText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Measure ${storage.telegramLabel} storage",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.primaryButtonText,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Android requires Usage Access permission to read ${storage.telegramLabel}'s app and cache size.",
+                    fontSize = 12.sp,
+                    color = c.textMuted,
+                    lineHeight = 16.sp,
+                )
+            }
+
+            // Action 2: Safe one-tap Telefiles local cache cleaner
+            Spacer(Modifier.height(12.dp))
+            val canClearCache = !clearingCache && storage.telefilesMediaCacheBytes >= 256L * 1024L
+            Surface(
+                onClick = { if (canClearCache) onClearCache() },
+                shape = RoundedCornerShape(999.dp),
+                color = c.surfacePill,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                ) {
+                    if (clearingCache) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = c.textPrimary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Clearing Telefiles cache...",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = c.textPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = if (canClearCache) c.textPrimary else c.textMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (canClearCache) {
+                                "Clear Telefiles cache (${formatBytes(storage.telefilesMediaCacheBytes)})"
+                            } else {
+                                "Telefiles cache is clean (${formatBytes(storage.telefilesMediaCacheBytes)})"
+                            },
+                            style = TextStyle(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (canClearCache) c.textPrimary else c.textMuted,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Telefiles and Telegram keep separate caches. Clearing either cache never removes your cloud files.",
+                fontSize = 12.sp,
+                color = c.textMuted,
+                lineHeight = 17.sp,
+            )
         }
     }
 }
