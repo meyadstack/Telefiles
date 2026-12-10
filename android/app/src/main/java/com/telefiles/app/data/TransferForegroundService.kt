@@ -319,6 +319,16 @@ class TransferForegroundService : Service() {
         autoUploadPrefs: AutoUploadPrefs,
         onlyBucketId: String?,
     ) {
+        if (!BackupNetworkPolicy.canRunBackupNow(applicationContext, autoUploadPrefs.isMobileDataAllowed())) {
+            if (autoUploadPrefs.hasActiveBackup()) {
+                AutoUploadScheduler.triggerImmediateSync(applicationContext)
+            }
+            TransferCoordinator.emitMessage(
+                "Wi-Fi required · backup will start on Wi-Fi (or enable Mobile data backup)",
+            )
+            return
+        }
+
         val maxBytes = tdlib.userProfile.value?.maxFileSizeBytes ?: TelegramLimits.STANDARD_MAX_BYTES
         val freshFolders = DeviceBackupScanner.scanPictureFolders(
             context = applicationContext,
@@ -344,8 +354,13 @@ class TransferForegroundService : Service() {
         var uploadedPhotos = 0
         var uploadedVideos = 0
         var lastFlushed = 0
+        var pausedForWifi = false
         try {
             for ((idx, pair) in queue.withIndex()) {
+                if (!BackupNetworkPolicy.canRunBackupNow(applicationContext, autoUploadPrefs.isMobileDataAllowed())) {
+                    pausedForWifi = true
+                    break
+                }
                 refreshWakeLock()
                 val (exactFolderName, item) = pair
                 val title = "Backing up $exactFolderName (${idx + 1}/${queue.size})"
@@ -381,6 +396,26 @@ class TransferForegroundService : Service() {
                 }
             }
             TransferCoordinator.emitBackupTick()
+        }
+
+        if (pausedForWifi) {
+            if (autoUploadPrefs.hasActiveBackup()) {
+                AutoUploadScheduler.triggerImmediateSync(applicationContext)
+            }
+            val pauseMsg = if (uploaded > 0) {
+                "Paused on mobile data ($uploaded saved) · will resume on Wi-Fi"
+            } else {
+                "Waiting for Wi-Fi · backup will resume automatically"
+            }
+            TransferCoordinator.emitMessage(pauseMsg)
+            TransferNotificationHelper.showComplete(
+                context = this,
+                notificationId = TransferNotificationHelper.NOTIF_UPLOAD_DONE_ID,
+                title = "Backup paused · waiting for Wi-Fi",
+                message = pauseMsg,
+                isUpload = true,
+            )
+            return
         }
 
         if (uploaded > 0) {

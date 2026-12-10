@@ -42,8 +42,10 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -103,6 +105,7 @@ fun SettingsScreen(
     onScanDeviceFolders: () -> Unit,
     onToggleDeviceFolderApproved: (DeviceFolderBackupStatus, Boolean) -> Unit,
     onBackupApprovedFolders: (onlyBucketId: String?) -> Unit,
+    onToggleMobileDataBackup: (Boolean) -> Unit,
     onSaveAutoUpload: (Boolean, String?, String) -> Unit,
     onSyncPhotosNow: () -> Unit,
     onRefreshStorage: () -> Unit,
@@ -451,7 +454,19 @@ fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = c.border, thickness = 1.dp)
+                Spacer(Modifier.height(12.dp))
+
+                // Mobile data vs Wi-Fi-only backup toggle (applies to folder backup & auto-upload)
+                MobileDataBackupToggleRow(
+                    allowMobileData = state.autoUpload.allowMobileData,
+                    onToggle = onToggleMobileDataBackup,
+                )
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = c.border, thickness = 1.dp)
+                Spacer(Modifier.height(14.dp))
 
                 if (!state.hasScannedDeviceFolders && !state.scanningDeviceFolders) {
                     Button(
@@ -708,12 +723,46 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "Destination · $targetFolderName",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = c.textMuted,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Destination · $targetFolderName",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        onClick = { onToggleMobileDataBackup(!state.autoUpload.allowMobileData) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (state.autoUpload.allowMobileData) c.accentSoft else c.surfacePill,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (state.autoUpload.allowMobileData) Icons.Rounded.SignalCellularAlt else Icons.Rounded.Wifi,
+                                contentDescription = null,
+                                tint = if (state.autoUpload.allowMobileData) c.accent else c.textSecondary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (state.autoUpload.allowMobileData) "Wi-Fi & mobile data" else "Wi-Fi only",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (state.autoUpload.allowMobileData) c.accent else c.textSecondary,
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
 
                 Surface(
@@ -817,6 +866,69 @@ fun SettingsScreen(
             confirmText = "Sign out",
             onDismiss = { showLogoutConfirm = false },
             onConfirm = onLogout,
+        )
+    }
+}
+
+@Composable
+private fun MobileDataBackupToggleRow(
+    allowMobileData: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val c = LocalTelefilesColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (allowMobileData) c.accentSoft else c.surfacePill,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (allowMobileData) Icons.Rounded.SignalCellularAlt else Icons.Rounded.Wifi,
+                        contentDescription = null,
+                        tint = if (allowMobileData) c.accent else c.textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "Back up over mobile data",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.textPrimary,
+                )
+                Text(
+                    text = if (allowMobileData) {
+                        "Uses Wi-Fi and mobile data for backups"
+                    } else {
+                        "Wi-Fi only · pauses automatically on mobile data"
+                    },
+                    fontSize = 12.sp,
+                    color = if (allowMobileData) c.accent else c.textMuted,
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = allowMobileData,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = c.accent,
+                uncheckedThumbColor = if (c.isDark) Color(0xFF94949E) else Color(0xFF71717A),
+                uncheckedTrackColor = c.surfacePill,
+                uncheckedBorderColor = c.borderStrong,
+            ),
         )
     }
 }

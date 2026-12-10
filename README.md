@@ -4,7 +4,9 @@
 
 All files are stored uncompressed inside your private `Telefiles Cloud` Telegram channel, with nested folders and metadata synced via a pinned `telefiles-index.json` manifest.
 
-## Features (v2.5.0)
+## Features (v2.6.0)
+
+- **Mobile Data vs. Wi-Fi-Only Backup Toggle**: Control whether backups run over **Wi-Fi only** (default — automatically pauses on cellular and resumes the instant Wi-Fi connects via Android `UNMETERED` constraints) or **Wi-Fi & mobile data** from **Settings → Device folder backup** (also visible as a quick pill in **Auto-upload**).
 
 - **In-App Video Player (Media3 ExoPlayer) & Video Thumbnails**: Tap any backed-up video in **Gallery** or **Files** to play it right inside Telefiles with native transport controls, seek scrubbing, instant cached playback (or live download progress), automatic pause when swiping pages or backgrounding, and real video frame thumbnails across folders and albums.
 
@@ -34,7 +36,7 @@ All files are stored uncompressed inside your private `Telefiles Cloud` Telegram
 
 ## Download & Install
 
-Grab the latest **`Telefiles-v2.5.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
+Grab the latest **`Telefiles-v2.6.0.apk`** from [GitHub Releases](https://github.com/meyadstack/Telefiles/releases/latest).
 
 ## Build from Source
 

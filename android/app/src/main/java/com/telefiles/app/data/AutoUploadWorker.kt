@@ -3,6 +3,8 @@ package com.telefiles.app.data
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -25,7 +27,41 @@ data class AutoUploadSettings(
     val uploadedCount: Int = 0,
     val sinceEpochSec: Long = 0L,
     val approvedBuckets: Set<String> = emptySet(),
+    val allowMobileData: Boolean = false,
 )
+
+object BackupNetworkPolicy {
+    /**
+     * Returns true when the active network is Wi-Fi / Ethernet (non-cellular) with internet capability.
+     * Returns false when on mobile/cellular data (including VPN over cellular) or offline.
+     */
+    fun isWifiConnected(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        val isCellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        if (isCellular) return false
+        val isWifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return isWifiOrEthernet || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    fun isAnyInternetConnected(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    fun canRunBackupNow(context: Context, allowMobileData: Boolean): Boolean {
+        return if (allowMobileData) isAnyInternetConnected(context) else isWifiConnected(context)
+    }
+
+    fun requiredWorkManagerNetworkType(allowMobileData: Boolean): NetworkType {
+        return if (allowMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED
+    }
+}
 
 class AutoUploadPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("telefiles_auto_upload", Context.MODE_PRIVATE)
@@ -38,6 +74,7 @@ class AutoUploadPrefs(context: Context) {
         private const val KEY_UPLOADED_IDS = "uploaded_media_ids"
         private const val KEY_UPLOADED_COUNT = "uploaded_count"
         private const val KEY_APPROVED_BUCKETS = "approved_bucket_ids"
+        private const val KEY_ALLOW_MOBILE_DATA = "allow_mobile_data"
         const val WORK_NAME = "telefiles_auto_upload_photos"
     }
 
@@ -48,7 +85,14 @@ class AutoUploadPrefs(context: Context) {
         uploadedCount = prefs.getInt(KEY_UPLOADED_COUNT, 0),
         sinceEpochSec = prefs.getLong(KEY_SINCE_SEC, 0L),
         approvedBuckets = getApprovedBuckets(),
+        allowMobileData = isMobileDataAllowed(),
     )
+
+    fun isMobileDataAllowed(): Boolean = prefs.getBoolean(KEY_ALLOW_MOBILE_DATA, false)
+
+    fun setMobileDataAllowed(allowed: Boolean) {
+        prefs.edit().putBoolean(KEY_ALLOW_MOBILE_DATA, allowed).apply()
+    }
 
     fun hasActiveBackup(): Boolean = prefs.getBoolean(KEY_ENABLED, false) || getApprovedBuckets().isNotEmpty()
 
@@ -104,8 +148,9 @@ class AutoUploadPrefs(context: Context) {
 
 object AutoUploadScheduler {
     fun scheduleMediaObserver(context: Context) {
+        val allowMobileData = AutoUploadPrefs(context).isMobileDataAllowed()
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(BackupNetworkPolicy.requiredWorkManagerNetworkType(allowMobileData))
             .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
             .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
             .setTriggerContentUpdateDelay(2, TimeUnit.SECONDS)
@@ -124,8 +169,9 @@ object AutoUploadScheduler {
     }
 
     fun triggerImmediateSync(context: Context) {
+        val allowMobileData = AutoUploadPrefs(context).isMobileDataAllowed()
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(BackupNetworkPolicy.requiredWorkManagerNetworkType(allowMobileData))
             .build()
 
         val request = OneTimeWorkRequestBuilder<AutoUploadWorker>()
@@ -179,6 +225,12 @@ class AutoUploadWorker(
         val approvedBuckets = settings.approvedBuckets
         if (!settings.enabled && approvedBuckets.isEmpty()) return Result.success()
 
+        // Respect Wi-Fi-only backup preference before starting any transfer
+        if (!BackupNetworkPolicy.canRunBackupNow(applicationContext, prefs.isMobileDataAllowed())) {
+            AutoUploadScheduler.scheduleMediaObserver(applicationContext)
+            return Result.retry()
+        }
+
         val tdlib = TdLibManager.getInstance(applicationContext)
         tdlib.startIfConfigured()
 
@@ -197,6 +249,7 @@ class AutoUploadWorker(
         var uploadedCount = 0
         var lastFlushed = 0
         var hasMorePending = false
+        var pausedForWifi = false
 
         // 1. Back up unbacked-up pictures from user-approved device folders using the EXACT folder name!
         if (approvedBuckets.isNotEmpty()) {
@@ -214,10 +267,14 @@ class AutoUploadWorker(
             if (allItems.size > batch.size) hasMorePending = true
 
             if (batch.isNotEmpty()) {
-                promoteToForeground("Backing up photos", "Starting background backup...", 0.04f)
+                promoteToForeground("Backing up photos & videos", "Starting background backup...", 0.04f)
             }
 
             for ((idx, pair) in batch.withIndex()) {
+                if (!BackupNetworkPolicy.canRunBackupNow(applicationContext, prefs.isMobileDataAllowed())) {
+                    pausedForWifi = true
+                    break
+                }
                 val (exactFolderName, photo) = pair
                 val title = "Backing up $exactFolderName (${idx + 1}/${batch.size})"
                 TransferNotificationHelper.showProgress(
@@ -260,7 +317,7 @@ class AutoUploadWorker(
         }
 
         // 2. Also handle general new-photo & new-video Auto-Upload into the EXACT SAME destination folder
-        if (settings.enabled) {
+        if (settings.enabled && !pausedForWifi) {
             val targetFolderId = ensureTargetFolder(tdlib, prefs, settings)
             val sinceSec = settings.sinceEpochSec
 
@@ -333,6 +390,10 @@ class AutoUploadWorker(
                 promoteToForeground("Auto-uploading media", "Starting background backup...", 0.04f)
             }
             for ((idx, triple) in batch.withIndex()) {
+                if (!BackupNetworkPolicy.canRunBackupNow(applicationContext, prefs.isMobileDataAllowed())) {
+                    pausedForWifi = true
+                    break
+                }
                 val (mediaId, contentUri, _) = triple
                 val meta = tdlib.queryUriMeta(contentUri)
                 val title = "Auto-uploading media (${idx + 1}/${batch.size})"
@@ -376,6 +437,27 @@ class AutoUploadWorker(
 
         if (uploadedCount > lastFlushed) {
             runCatching { tdlib.flushCloudIndex() }
+        }
+        if (pausedForWifi) {
+            if (uploadedCount > 0) {
+                TransferCoordinator.emitBackupTick()
+            }
+            TransferNotificationHelper.showComplete(
+                context = applicationContext,
+                notificationId = TransferNotificationHelper.NOTIF_AUTO_UPLOAD_DONE_ID,
+                title = "Backup paused · waiting for Wi-Fi",
+                message = if (uploadedCount > 0) {
+                    "Saved $uploadedCount item${if (uploadedCount == 1) "" else "s"}. Remaining items will resume automatically on Wi-Fi."
+                } else {
+                    "Backup will resume automatically once Wi-Fi is connected."
+                },
+                isUpload = true,
+            )
+            if (prefs.hasActiveBackup()) {
+                AutoUploadScheduler.triggerImmediateSync(applicationContext)
+                AutoUploadScheduler.scheduleMediaObserver(applicationContext)
+            }
+            return Result.success()
         }
         if (uploadedCount > 0) {
             TransferCoordinator.emitBackupTick()

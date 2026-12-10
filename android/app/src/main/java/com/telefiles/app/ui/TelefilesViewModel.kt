@@ -20,6 +20,7 @@ import com.telefiles.app.data.AppUpdater
 import com.telefiles.app.data.AutoUploadPrefs
 import com.telefiles.app.data.AutoUploadScheduler
 import com.telefiles.app.data.AutoUploadSettings
+import com.telefiles.app.data.BackupNetworkPolicy
 import com.telefiles.app.data.BreadcrumbItem
 import com.telefiles.app.data.CloudIndexManifest
 import com.telefiles.app.data.DeviceBackupScanner
@@ -1066,9 +1067,43 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setMobileDataBackupAllowed(allowed: Boolean) {
+        autoUploadPrefs.setMobileDataAllowed(allowed)
+        _state.update { it.copy(autoUpload = autoUploadPrefs.getSettings()) }
+        val appCtx = getApplication<Application>()
+        if (autoUploadPrefs.hasActiveBackup()) {
+            AutoUploadScheduler.scheduleMediaObserver(appCtx)
+            if (allowed) {
+                // Start any queued backup immediately over mobile data
+                AutoUploadScheduler.triggerImmediateSync(appCtx)
+            } else if (!BackupNetworkPolicy.isWifiConnected(appCtx)) {
+                // Re-queue pending sync under Wi-Fi-only (UNMETERED) constraints
+                AutoUploadScheduler.triggerImmediateSync(appCtx)
+            }
+        }
+        emitMessage(
+            if (allowed) "Mobile data backup enabled · backs up on Wi-Fi and mobile data"
+            else "Backup set to Wi-Fi only · pauses automatically on mobile data",
+        )
+    }
+
     fun backupApprovedDeviceFolders(onlyBucketId: String? = null) {
+        val appCtx = getApplication<Application>()
+        if (!BackupNetworkPolicy.canRunBackupNow(appCtx, autoUploadPrefs.isMobileDataAllowed())) {
+            if (autoUploadPrefs.hasActiveBackup()) {
+                AutoUploadScheduler.triggerImmediateSync(appCtx)
+            }
+            emitMessage(
+                if (autoUploadPrefs.isMobileDataAllowed()) {
+                    "No internet connection · backup will start when online"
+                } else {
+                    "Waiting for Wi-Fi · backup will start on Wi-Fi (or enable Mobile data backup)"
+                },
+            )
+            return
+        }
         TransferCoordinator.enqueue(
-            context = getApplication(),
+            context = appCtx,
             task = TransferTask.BackupDeviceFolders(onlyBucketId = onlyBucketId),
         )
     }
@@ -1150,8 +1185,19 @@ class TelefilesViewModel(application: Application) : AndroidViewModel(applicatio
             emitMessage("Enable Auto-Upload first")
             return
         }
-        AutoUploadScheduler.triggerImmediateSync(getApplication())
-        emitMessage("Checking for new photos and videos to back up...")
+        val appCtx = getApplication<Application>()
+        AutoUploadScheduler.triggerImmediateSync(appCtx)
+        if (!BackupNetworkPolicy.canRunBackupNow(appCtx, autoUploadPrefs.isMobileDataAllowed())) {
+            emitMessage(
+                if (autoUploadPrefs.isMobileDataAllowed()) {
+                    "Offline · backup queued and will start when internet connects"
+                } else {
+                    "Waiting for Wi-Fi · backup queued and will start when Wi-Fi connects"
+                },
+            )
+        } else {
+            emitMessage("Checking for new photos and videos to back up...")
+        }
         viewModelScope.launch {
             delay(3000)
             _state.update { it.copy(autoUpload = autoUploadPrefs.getSettings()) }

@@ -738,6 +738,7 @@ fun TelefilesApp(
                                     ensureNotificationPermission()
                                     vm.backupApprovedDeviceFolders(onlyBucketId)
                                 },
+                                onToggleMobileDataBackup = vm::setMobileDataBackupAllowed,
                                 onSaveAutoUpload = ::requestAutoUploadSave,
                                 onSyncPhotosNow = {
                                     ensureNotificationPermission()
